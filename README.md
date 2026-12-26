@@ -16,7 +16,7 @@ Vexa Player 是一款本地多视频播放器。导入文件或文件夹后，�
 
 [macOS 发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2) · [macOS SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/SHA256SUMS.txt)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。两种架构均直接验证了从最终 DMG 复制出的应用；结果见 [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-arm64-SELF_TEST.txt)、[Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-x64-SELF_TEST.txt)及[完整自测报告](docs/SELF_TEST.md)。
 
-当前 Windows 安装包约 **127 MiB**，比 v0.2.0 缩小约 **20.4%**，安装后占用减少约 90 MiB，保留离线导入、封面生成和播放能力。体积对比与检查记录见[自测报告](docs/SELF_TEST.md)。
+Windows v0.3.3 安装包为 **127.28 MiB**，比 v0.2.0 缩小约 **20.3%**，解包后占用减少约 90 MiB，保留离线导入、封面生成和播放能力。安装包未做 Authenticode 签名。检查记录见[自测报告](docs/SELF_TEST.md)。
 
 ## 界面与操作演示
 

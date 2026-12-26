@@ -1,5 +1,23 @@
 # Vexa Player 发布自测报告
 
+## Windows x64 v0.3.3
+
+[发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3) · [构建源码 212cb44](https://github.com/lengziyu/vexa-player/commit/212cb44ba019e53a43097359a37b287ca316e28d) · [完整检查清单](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Windows-x64-test-summary.json) · [SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS.txt)
+
+Windows x64 安装包共 133,459,940 字节（127.28 MiB），未做 Authenticode 签名。公开下载链接返回成功，附件大小和 GitHub 提供的 SHA-256 与本地文件一致。本次只更新 Windows，Mac 保留 v0.3.2。
+
+| 检查范围 | 通过项数 |
+| --- | ---: |
+| 单元及集成测试 | 143 |
+| 安装包版本、图标、媒体工具、许可证、隐私文件排除及压缩档案 CRC 等 | 15 |
+| 打包程序的桌面流程 | 89 |
+| 打包程序的拖拽框选、移出撤销及历史恢复 | 21 |
+| 打包程序的快捷选片、批量追加及 32 路容量 | 22 |
+| 打包程序的 24 路进度、音量、暂停与放大 | 16 |
+| 源码构建的托盘及窗口生命周期 | 17 |
+
+24 路统一拖动测试中，拖动期间没有写入播放位置，松手后各播放器各跳转一次。32 路低复杂度 1080p 测试中，全部播放器都能推进，无解码错误。两次短测的累计掉帧比例分别约 12.5% 和 14.7%，计数包含启动和跳转，不能代表稳定播放时的掉帧率。未测试完整安装卸载、真实 X 账号登录与下载、长时间高码率播放。
+
 ## macOS v0.3.2（2026-11-05）
 
 源码提交：`72439821f4452a4f2952d3c0219686ebeb0c81f5`。本轮发布 M 芯片和 Intel 两种 Mac 安装包，包含直接移出、拖拽框选和最近 20 组本地播放墙历史。修复暂停历史恢复后加载提示不消失，以及小画面标题遮挡播放按钮中心的问题。Windows 安装包仍为 v0.3.1，后文保留其历史测试结果。
