@@ -249,6 +249,7 @@ export const useLibrary = defineStore("library", () => {
     return snapshot === sampleQuery.value ? items : null;
   }
   const fullMessage = `最多选择 ${MAX_WALL_TILES} 个视频，请先取消一个再选`;
+  const limitMessage = `已选满 ${MAX_WALL_TILES} 个画面，可在下方调整`;
   function select(media: MediaItem): string | undefined {
     if (selecting.value) return;
     if (selection.value.delete(media.id)) return;
@@ -261,6 +262,51 @@ export const useLibrary = defineStore("library", () => {
     const item = selection.value.get(id);
     if (item && !selecting.value)
       selection.value = new Map([[id, item], ...selection.value]);
+  }
+  async function selectIndices(indices: number[], additive = false): Promise<string | undefined> {
+    if (!window.vexa || selecting.value || loading.value) return;
+    const epoch = generation, key = queryKey.value, snapshot = { ...query.value };
+    function checkList() {
+      if (key !== lastQueryKey || epoch !== generation || key !== queryKey.value)
+        throw new Error("列表已变化，请重新框选");
+    }
+    checkList();
+    const wanted = [...new Set(indices)]
+      .filter((index) => Number.isInteger(index) && index >= 0 && index < total.value)
+      .sort((a, b) => a - b);
+    const chosen = additive ? new Map(selection.value) : new Map<string, MediaItem>();
+    if (chosen.size >= MAX_WALL_TILES) return limitMessage;
+    selecting.value = true;
+    try {
+      let cursor = 0;
+      // Keep the original offsets, including unavailable rows, so a box always
+      // refers to the cards it covered even on pages outside the cache.
+      while (cursor < wanted.length && chosen.size < MAX_WALL_TILES) {
+        const index = wanted[cursor]!;
+        const cached = validPages.has(Math.floor(index / PAGE_SIZE)) && itemAt(index);
+        if (cached) {
+          if (cached.status === "ready") chosen.set(cached.id, cached);
+          cursor++;
+          continue;
+        }
+        const limit = Math.min(PAGE_SIZE, wanted.at(-1)! - index + 1);
+        const page = await window.vexa.queryLibrary({ ...snapshot, offset: index, limit });
+        checkList();
+        while (cursor < wanted.length && wanted[cursor]! < index + limit &&
+               chosen.size < MAX_WALL_TILES) {
+          const media = page.items[wanted[cursor]! - index];
+          if (media?.status === "ready") chosen.set(media.id, media);
+          cursor++;
+        }
+      }
+      if (wanted.length && !chosen.size)
+        return selection.value.size ? "框选范围内没有可选视频，已保留原选择" : "框选范围内没有可选视频";
+      selection.value = chosen;
+      if (!additive) hiddenIds.value = new Set();
+      if (cursor < wanted.length) return limitMessage;
+    } finally {
+      selecting.value = false;
+    }
   }
   // Commit a batch atomically, and never let an old query overwrite a new selection.
   async function batch(
@@ -275,7 +321,7 @@ export const useLibrary = defineStore("library", () => {
     const kept = selectedItems.value.filter((m) =>
       preserve === "all" || (preserve === "visible" && !hiddenIds.value.has(m.id) && m.status === "ready"),
     );
-    if (kept.length >= count) return `已选满 ${MAX_WALL_TILES} 个画面，可在下方调整`;
+    if (kept.length >= count) return limitMessage;
     selecting.value = true;
     try {
       const result = await collect(window.vexa, { ...query.value });
@@ -291,7 +337,7 @@ export const useLibrary = defineStore("library", () => {
       selection.value = chosen;
       if (preserve !== "all") hiddenIds.value = new Set();
       if (chosen.size === MAX_WALL_TILES && total.value > MAX_WALL_TILES)
-        return `已选满 ${MAX_WALL_TILES} 个画面，可在下方调整`;
+        return limitMessage;
       if (preserve === "none" && chosen.size < count)
         return `当前只有 ${chosen.size} 个可选视频，已全部选中`;
     } finally {
@@ -395,6 +441,7 @@ export const useLibrary = defineStore("library", () => {
     select,
     promote,
     selectBatch,
+    selectIndices,
     selectRange,
     favorite,
     resetFilters,

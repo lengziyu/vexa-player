@@ -1,28 +1,34 @@
 # Vexa Player
 
-一个本地多视频播放器，本地导入与播放完全离线可用。当前版本为 **0.3.1 开发版**：从本地文件/文件夹导入，建立 SQLite 视频库，创建最多 32 个画面的播放墙；另提供用户主动使用的 X 链接下载功能。
+一个本地多视频播放器，本地导入与播放完全离线可用。当前版本为 **0.3.2 开发版**：从本地文件/文件夹导入，建立 SQLite 视频库，创建最多 32 个画面的播放墙；另提供用户主动使用的 X 链接下载功能。
 
 ## 下载安装
 
-**Mac 包已于 2026-10-19 重新构建**，包含最新 Vexa 图标、菜单栏驻留、下载区对齐及多视频控制优化，版本号仍为 0.3.1；此前下载过 Mac 包的用户请重新下载。源码基于 [985d41c](https://github.com/lengziyu/vexa-player/commit/985d41c5d0baa1f4a19d734a4e0e03d9b93a8b14)。
+**Mac v0.3.2 已于 2026-11-05 发布**，新增播放中移出按钮、视频库拖拽框选和本地播放墙历史，并修复历史恢复后的加载提示及小画面播放按钮遮挡。源码基于 [7243982](https://github.com/lengziyu/vexa-player/commit/72439821f4452a4f2952d3c0219686ebeb0c81f5)。
 
-| 系统 / 芯片 | 安装包（v0.3.1） | 说明 |
+| 系统 / 芯片 | 安装包 / 版本 | 说明 |
 | --- | --- | --- |
-| Windows 64 位（x64） | [下载 Windows 安装包](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/Vexa-Player-0.3.1-Windows-x64.exe) | 下载 `.exe` 后运行安装 |
-| macOS · Apple M 系列（Apple Silicon / arm64） | [下载 Mac M 芯片安装包](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/Vexa-Player-0.3.1-macOS-arm64.dmg) | macOS 13.0+，约 128.17 MiB；打开 `.dmg` 后将应用拖入 Applications |
-| macOS · Intel（x64） | [下载 Mac Intel 安装包](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/Vexa-Player-0.3.1-macOS-x64.dmg) | macOS 13.0+，约 155.35 MiB；已在 M4 上通过 Rosetta 测试，未做 Intel 真机验收 |
+| Windows 64 位（x64） | [下载 Windows v0.3.1](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/Vexa-Player-0.3.1-Windows-x64.exe) | 本轮未重新打包；下载后运行安装 |
+| macOS · Apple M 系列（Apple Silicon / arm64） | [下载 Mac M 芯片 v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-arm64.dmg) | macOS 13.0+，约 128.18 MiB；打开 DMG 后拖入 Applications |
+| macOS · Intel（x64） | [下载 Mac Intel v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-x64.dmg) | macOS 13.0+，约 155.38 MiB；通过 Rosetta 测试，未做 Intel 真机验收 |
 
 **Mac 怎么选？** 打开苹果菜单 →「关于本机」，显示「芯片：Apple M…」就选 M 芯片版；显示 Intel 处理器就选 Intel 版。M 系列的不同代际使用同一个 arm64 包，无需分别下载；Intel Mac 不能运行 arm64 包。
 
-[发布页与校验文件](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.1)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。独立检查结果见 [M 芯片版自测说明](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/macOS-arm64-SELF_TEST.txt)和 [Intel 版自测说明](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/macOS-x64-SELF_TEST.txt)；发布页同时提供两版的完整 JSON 记录。本轮两版均按用户此前选择跳过登录与系统加密存储测试，不沿用旧包结果作为本轮验证。
+[发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2) · [SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/SHA256SUMS.txt)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。两种架构均直接验证了从最终 DMG 复制出的应用；结果见 [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-arm64-SELF_TEST.txt)、[Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-x64-SELF_TEST.txt)及[完整自测报告](docs/SELF_TEST.md)。
 
 当前 Windows 安装包约 **127 MiB**，比 v0.2.0 缩小约 **20.4%**，安装后占用减少约 90 MiB，保留离线导入、封面生成和播放能力。体积对比与检查记录见[自测报告](docs/SELF_TEST.md)。
 
 ## 界面与操作演示
 
-以下截图与录屏来自 **v0.3.0 Windows 实际程序**，使用独立演示视频库。安装后的应用不自带示例视频，导入自己的视频即可开始使用。
+最新全屏操作视频来自 **v0.3.1 macOS 实际安装包**，带中文字幕和点击提示。下面保留的窗口截图及早期动图来自 v0.3.0 Windows 实际程序。所有演示均使用独立视频库；安装后的应用不自带示例视频，导入自己的视频即可开始使用。
 
-**全屏操作动图（节选）** · 四画面播放 → 主次 / 网格切换 → 双击放大 → 随机换片。
+**Mac 全屏操作演示** · 布局切换、双击放大、搜索换片、添加视频、移出与撤销、拖动交换、统一进度 / 音量 / 倍速，以及六画面播放和控件自动隐藏。
+
+[![Vexa Player 0.3.1 Mac 全屏操作演示封面](docs/media/vexa-fullscreen-macos-0.3.1.webp)](docs/media/vexa-fullscreen-macos-0.3.1.mp4)
+
+[▶ 查看 Mac 全屏操作视频（1 分 20 秒 / 1080P / 30fps / 中文字幕）](docs/media/vexa-fullscreen-macos-0.3.1.mp4)
+
+**早期 Windows 全屏操作动图（节选）** · 四画面播放 → 主次 / 网格切换 → 双击放大 → 随机换片。
 
 ![Vexa 全屏播放演示：四画面布局切换、双击放大和随机换片](docs/media/vexa-demo.gif)
 
@@ -83,7 +89,7 @@
 - 倍速、排序、筛选和画质选择使用主题一致的自定义菜单，支持键盘、全屏与减少动效。
 - X / Twitter 单条原生视频链接解析、指定画质下载、队列取消重试和完成后入库；可选登录面板说明权限与隐私。
 - 安全首页、隐藏并静音（最小化到任务栏）、恢复后保持暂停、封面缓存开关与清理。
-- 默认不记录观看历史，不上传文件，不修改原视频。
+- 最近 20 组播放墙及进度仅保存在本机，可逐条删除或清空；不上传文件，不修改原视频。
 
 ## 启动
 
@@ -186,12 +192,19 @@ node node_modules/ffmpeg-static/install.js
 
 全屏内使用同一套操作，侧栏展开期间控件保持显示。Esc 收起并回到入口，输入搜索词不会触发播放快捷键；Ctrl/Cmd+Shift+H 仍可隐藏并静音。侧栏“导入”支持后台导入本地视频，保留播放墙。
 
+画面右上角直接显示“移出”，播放时和全屏内均可操作；只移出播放墙，不删除视频，8 秒内可以撤销。全屏静止时它会随其他控件一起隐藏。
+
+视频库支持按住鼠标拖动框选。普通框选替换当前选择，按住 Ctrl/Cmd 或 Shift 可追加；拖到窗口边缘自动滚动，可跨越未显示的条目。按 Esc 取消本次框选，单击、Shift 连选和全选仍可使用。
+
+侧栏“播放墙历史”和播放墙工具栏“历史”可打开最近 20 组记录。创建新墙产生一条记录，播放期间更新这一组的组合、顺序、布局、进度、倍速、音量和循环状态；不会每次调节都新建记录。重启后点击“恢复”接着看，文件暂时不可用时跳过并提示。历史仅存本机，支持单条删除和清空；清空后当前墙不再自动重建记录，直到创建下一组播放墙。
+
 ## 自测与构建
 
 ```powershell
 npm run typecheck
 npm test
 npm run test:desktop
+npm run test:wall-workflow
 npm run test:downloads
 npm run test:x-auth
 npm run test:capacity
@@ -202,6 +215,8 @@ npm run test:package
 ```
 
 桌面测试使用生成的真实 H.264/AAC 视频与独立临时数据目录，不访问用户的视频库。检查记录输出到 `test-results/desktop-results.json`，截图输出到 `docs/screenshots/`。短时多路测试不代替真实收藏视频与不同显卡上的长期性能验收。
+
+`test:wall-workflow` 检查拖拽框选、追加与取消、边缘滚动、移出和撤销，以及播放墙历史的重启恢复、全屏操作、缺失文件处理和删除清空。设置 `VEXA_TEST_EXECUTABLE` 可验证安装包中的实际应用；记录默认输出到 `test-results/wall-workflow/`，可用 `VEXA_WALL_REPORT_DIR` 指定保存目录。
 
 `test:seek` 使用 24 路真实 1080P 播放器，检查连续拖动时不提前跳转、松开后每个目标只跳转一次、浏览器指针在滑块外松开、统一音量不重写其他参数，以及操作后的全部画面继续推进。输出 `test-results/seek-results.json`；`VEXA_SEEK_REPORT` 可指定报告位置，`VEXA_SEEK_ASSERT=0` 仅用于采集旧版对照数据。
 

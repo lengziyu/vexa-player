@@ -3,6 +3,7 @@ defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
   ascending: "M6 20V4 M2 8l4-4 4 4 M13 6h3 M13 12h6 M13 18h9",
   descending: "M6 4v16 M2 16l4 4 4-4 M13 6h9 M13 12h6 M13 18h3",
+  history: "M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2",
   download: "M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5",
   link: "M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2",
   unlink:

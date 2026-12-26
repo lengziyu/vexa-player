@@ -60,6 +60,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("paged library state", () => {
+  it('commits rectangular selections across unloaded pages and supports additive selection', async () => {
+    const l = useLibrary(); await l.load();
+    l.select(records[2]!);
+    await l.selectIndices([98, 101, 302, 304, 1801]);
+    expect([...l.selection.values()].map(item => item.name)).toEqual(['98.mp4', '101.mp4', '302.mp4', '304.mp4', '1801.mp4']);
+    await l.selectIndices([5, 1801], true);
+    expect(l.selection.size).toBe(6);
+    expect(l.selection.has(records[5]!.id)).toBe(true);
+    await l.selectIndices([]);
+    expect(l.selection.size).toBe(0);
+  });
+  it("limits box selection to 32 ready videos in grid order and stops loading when full", async () => {
+    const l = useLibrary();
+    await l.load();
+    l.itemAt(97)!.status = "pending";
+    l.itemAt(98)!.status = "missing";
+    query.mockClear();
+    query.mockResolvedValueOnce({
+      total: records.length,
+      items: records.slice(100, 200).map((m, i) => i === 1 ? { ...m, status: "error" } : m),
+    });
+    const box = Array.from({ length: 500 }, (_, i) => 97 + i);
+    expect(await l.selectIndices([100, ...box.reverse()])).toContain("已选满 32");
+    expect(l.selectedItems).toEqual([records[99], records[100], ...records.slice(102, 132)]);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(await l.selectIndices([2999], true)).toContain("已选满 32");
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(l.selectedItems).toHaveLength(32);
+  });
+  it("preserves picks outside the drag box when adding and skips unavailable entries", async () => {
+    const l = useLibrary();
+    await l.load();
+    l.select(records[150]!);
+    l.itemAt(1)!.status = "error";
+    expect(await l.selectIndices([1])).toContain("已保留原选择");
+    expect(await l.selectIndices(Array.from({ length: 40 }, (_, i) => i), true)).toContain("已选满 32");
+    expect(l.selectedItems).toEqual([records[150], records[0], ...records.slice(2, 32)]);
+    await l.selectIndices([2, 4]);
+    expect(l.selectedItems).toEqual([records[2], records[4]]);
+  });
+  it('does not commit an old drag selection after the filter changes mid-request', async () => {
+    const l = useLibrary(); await l.load(); l.select(records[1]!);
+    let finish!: (value: { total: number; items: MediaItem[] }) => void;
+    query.mockImplementationOnce(() => new Promise(resolve => finish = resolve));
+    const task = l.selectIndices([2999]);
+    l.search = '1.mp4';
+    finish({ total: 3000, items: [records[2999]!] });
+    await expect(task).rejects.toThrow('列表已变化');
+    expect([...l.selection.keys()]).toEqual([records[1]!.id]);
+  });
+  it('rejects a drag started while the old filtered page is still displayed', async () => {
+    const l = useLibrary(); await l.load(); l.select(records[1]!);
+    l.search = '2.mp4';
+    await expect(l.selectIndices([0, 1])).rejects.toThrow('列表已变化');
+    expect([...l.selection.keys()]).toEqual([records[1]!.id]);
+  });
   it("loads visible ranges beyond the first page with bounded cache", async () => {
     const l = useLibrary();
     await l.load();
