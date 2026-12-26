@@ -13,8 +13,13 @@ import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import ffmpeg from "ffmpeg-static";
 import ffprobe from "@ffprobe-installer/ffprobe";
+import initSqlJs from "sql.js";
 import { Library } from "../electron/library";
-import type { ScanProgress } from "../src/shared/contracts";
+import {
+  MAX_SAMPLE_EXCLUSIONS,
+  MAX_WALL_TILES,
+  type ScanProgress,
+} from "../src/shared/contracts";
 let folder: string, source: string, library: Library;
 let events: ScanProgress[] = [];
 async function scan(paths: string[], recursive = true): Promise<ScanProgress> {
@@ -28,10 +33,13 @@ async function scan(paths: string[], recursive = true): Promise<ScanProgress> {
   }
   throw new Error("scan timed out");
 }
-function createLibrary(cacheEnabled = true): Library {
+function createLibrary(
+  cacheEnabled = true,
+  dataDir = join(folder, "data"),
+): Library {
   return new Library(
     {
-      dataDir: join(folder, "data"),
+      dataDir,
       wasmPath: resolve("node_modules/sql.js/dist/sql-wasm.wasm"),
       ffmpegPath: ffmpeg,
       ffprobePath: ffprobe.path,
@@ -108,6 +116,9 @@ describe("real library pipeline", () => {
     const media = library.query({ search: "one" }).items[0]!;
     await library.favorite(media.id, true);
     expect(library.query({ favorites: true }).total).toBe(1);
+    expect(library.query({ ids: [] }).total).toBe(0);
+    expect(library.query({ ids: [media.id], search: "two" }).total).toBe(0);
+    expect(library.query({ ids: [media.id], favorites: true }).items[0]?.id).toBe(media.id);
     expect(library.query({ search: "%" }).total).toBe(0);
     await library.close();
     const bytes = await readFile(join(folder, "data", "library.sqlite"));
@@ -139,6 +150,114 @@ describe("real library pipeline", () => {
     expect(library.query({ orientation: "portrait" }).total).toBe(0);
     expect(library.query({ minDuration: 10 }).total).toBe(0);
   });
+  it("samples the full filtered set, relaxing cooldown but never exclusions", async () => {
+    await scan([source, join(source, "nested")]);
+    const one = library.query({ search: "one.mp4" }).items[0]!;
+    const two = library.query({ search: "two.mp4" }).items[0]!;
+    if (!one.favorite) {
+      await library.favorite(one.id, true);
+      one.favorite = true;
+    }
+    const request = { query: {}, count: 3, exclude: [], recent: [one.id] };
+    expect(library.sampleMedia(request)).toEqual([two, one]);
+    expect(library.sampleMedia({ ...request, count: 1 })).toEqual([two]);
+    expect(library.sampleMedia({ ...request, exclude: [two.id] })).toEqual([
+      one,
+    ]);
+    expect(
+      library.sampleMedia({ ...request, exclude: [two.id, one.id] }),
+    ).toEqual([]);
+    const query = {
+      rootId: library.roots().find((r) => r.path.endsWith("nested"))!.id,
+      search: "two",
+      resolution: "sd",
+      orientation: "landscape",
+      status: "ready",
+      minDuration: 0.5,
+      maxDuration: 2,
+    } as const;
+    expect(library.sampleMedia({ ...request, query })).toEqual([two]);
+    expect(
+      library.sampleMedia({ ...request, query: { favorites: true } }),
+    ).toEqual([one]);
+    expect(
+      library.sampleMedia({ ...request, query: { search: "%" } }),
+    ).toEqual([]);
+    expect(() => library.sampleMedia({ ...request, count: 0 })).toThrow();
+  });
+  it("samples at most one wall from a large index with the maximum exclusion list", async () => {
+    const dir = await mkdtemp(join(folder, "large-"));
+    const SQL = await initSqlJs();
+    const db = new SQL.Database(
+      await readFile(join(folder, "data", "library.sqlite")),
+    );
+    try {
+      db.run(
+        `WITH RECURSIVE seq(n) AS (
+           SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?
+         )
+         INSERT INTO media(id,path,name,size,mtime,status)
+         SELECT printf('%032x',n), 'fixture/' || n, 'fixture-' || n, 1, 0, 'pending' FROM seq`,
+        [MAX_SAMPLE_EXCLUSIONS + MAX_WALL_TILES + 1],
+      );
+      await writeFile(join(dir, "library.sqlite"), db.export());
+    } finally {
+      db.close();
+    }
+    const large = createLibrary(false, dir);
+    await large.init();
+    try {
+      const exclude = Array.from({ length: MAX_SAMPLE_EXCLUSIONS }, (_, i) =>
+        (i + 1).toString(16).padStart(32, "0"),
+      );
+      const sampled = large.sampleMedia({
+        query: { status: "pending" },
+        count: MAX_WALL_TILES,
+        exclude,
+        recent: [],
+      });
+      expect(sampled).toHaveLength(MAX_WALL_TILES);
+      expect(new Set(sampled.map((m) => m.id)).size).toBe(MAX_WALL_TILES);
+      expect(
+        sampled.every((m) => parseInt(m.id, 16) > MAX_SAMPLE_EXCLUSIONS),
+      ).toBe(true);
+    } finally {
+      await large.close();
+    }
+  });
+  it("upgrades the old name index for stable, case-insensitive pages without a temporary sort", async () => {
+    const dir = await mkdtemp(join(folder, "index-"));
+    const path = join(dir, "library.sqlite");
+    const SQL = await initSqlJs();
+    const old = new SQL.Database(await readFile(join(folder, "data", "library.sqlite")));
+    try {
+      old.run(`DROP INDEX IF EXISTS idx_media_name_nocase;
+        CREATE INDEX IF NOT EXISTS idx_media_name ON media(name);
+        INSERT INTO media(id,path,name,size,mtime,status,favorite) VALUES
+        ('bb','fixture/b','A.MP4',1,0,'ready',0),
+        ('aa','fixture/a','a.mp4',1,0,'ready',1);`);
+      await writeFile(path, old.export());
+    } finally {
+      old.close();
+    }
+    const migrated = createLibrary(false, dir);
+    await migrated.init();
+    try {
+      expect(migrated.query({ limit: 1 }).items[0]).toMatchObject({ id: "aa", favorite: true });
+      expect(migrated.query({ limit: 1, offset: 1 }).items[0]?.id).toBe("bb");
+    } finally {
+      await migrated.close();
+    }
+    const db = new SQL.Database(await readFile(path));
+    try {
+      const [plan] = db.exec("EXPLAIN QUERY PLAN SELECT * FROM media ORDER BY name COLLATE NOCASE ASC,id ASC LIMIT 100 OFFSET 100");
+      const details = plan!.values.map((row) => row[3]).join(" ");
+      expect(details).toContain("idx_media_name_nocase");
+      expect(details).not.toContain("TEMP B-TREE");
+    } finally {
+      db.close();
+    }
+  });
   it("marks missing files after a complete refresh and preserves index records", async () => {
     await unlink(join(source, "nested", "two.mp4"));
     await scan([source]);
@@ -146,6 +265,10 @@ describe("real library pipeline", () => {
     expect(
       library.query().items.find((m) => m.name === "two.mp4")?.status,
     ).toBe("missing");
+    expect(
+      library.sampleMedia({ query: {}, count: 3, exclude: [], recent: [] })
+        .map((m) => m.name),
+    ).toEqual(["one.mp4"]);
   });
   it("clears generated cache and does not regenerate while disabled", async () => {
     expect(await library.cacheSize()).toBeGreaterThan(0);

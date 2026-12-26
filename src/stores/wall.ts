@@ -1,13 +1,25 @@
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import type { MediaItem, TileState } from "../shared/contracts";
-import { MAX_WALL_TILES, PLAYBACK_SPEEDS } from "../shared/contracts";
+import {
+  MAX_SAMPLE_EXCLUSIONS,
+  MAX_WALL_TILES,
+  PLAYBACK_SPEEDS,
+  RANDOM_HISTORY_LIMIT,
+} from "../shared/contracts";
 import type { PlayerEngine } from "../player/engine";
-import { chooseRandom, randomStart } from "../core/random";
+import { randomStart } from "../core/random";
+import { useLibrary } from "./library";
 import { useSettings } from "./settings";
+
+interface ShuffleTarget {
+  tile: TileState;
+  automatic: boolean;
+}
 
 export const useWall = defineStore("wall", () => {
   const settings = useSettings(),
+    library = useLibrary(),
     tiles = ref<TileState[]>([]),
     focused = ref<string | null>(null),
     zoomed = ref<string | null>(null),
@@ -38,7 +50,22 @@ export const useWall = defineStore("wall", () => {
     ),
   );
   const pausedByAll = ref(false),
-    randomPool = ref<MediaItem[]>([]);
+    shuffling = ref(false),
+    autoNotice = ref("");
+  const pendingShuffle = new Map<string, ShuffleTarget>(),
+    automaticBatch = new Set<ShuffleTarget>();
+  let autoTimer: ReturnType<typeof setTimeout> | undefined,
+    resizeRevision = 0,
+    sampleQueue = Promise.resolve();
+  function cancelSampling(): void {
+    clearTimeout(autoTimer);
+    autoTimer = undefined;
+    automaticBatch.clear();
+    pendingShuffle.clear();
+    resizeRevision++;
+  }
+  watch(() => library.sampleQuery, cancelSampling, { flush: "sync" });
+  onScopeDispose(cancelSampling);
   const removed = ref<{ tile: TileState; index: number; paused: boolean } | null>(null);
   let removalTimer: ReturnType<typeof setTimeout> | undefined;
   function dismissRemoval(): void {
@@ -48,24 +75,29 @@ export const useWall = defineStore("wall", () => {
   }
   onScopeDispose(dismissRemoval);
   let count = 0;
-  function create(media: MediaItem, paused = false): TileState {
+  function sourceState(media: MediaItem) {
+    return {
+      media,
+      progress: 0,
+      duration: media.duration || 0,
+      playedSeconds: 0,
+      status: "loading" as const,
+      error: null,
+      startAt: randomStart(media.duration || 0, settings.values.randomStart),
+    };
+  }
+  function create(media: MediaItem, paused: boolean): TileState {
     const id = `tile-${++count}`;
     manualPaused.set(id, paused);
     return {
       id,
-      media,
+      ...sourceState(media),
       paused,
       muted: false,
       volume: 1,
       speed: unifiedSpeed.value,
       locked: false,
       loop: false,
-      progress: 0,
-      duration: media.duration || 0,
-      playedSeconds: 0,
-      status: "loading",
-      error: null,
-      startAt: randomStart(media.duration || 0, settings.values.randomStart),
     };
   }
   function suspended(id: string): boolean {
@@ -74,19 +106,16 @@ export const useWall = defineStore("wall", () => {
       (settings.values.pauseHidden && !!zoomed.value && id !== zoomed.value)
     );
   }
-  function applyPauses(): void {
-    for (const tile of tiles.value) {
-      tile.paused =
-        !!manualPaused.get(tile.id) ||
-        suspended(tile.id) ||
-        privacy.value ||
-        tile.status === "error" ||
-        tile.status === "ended";
-      if (tile.paused && tile.status === "playing") tile.status = "paused";
-    }
+  function applyPause(tile: TileState): void {
+    tile.paused =
+      !!manualPaused.get(tile.id) ||
+      suspended(tile.id) ||
+      privacy.value ||
+      tile.status === "error" ||
+      tile.status === "ended";
+    if (tile.paused && tile.status === "playing") tile.status = "paused";
   }
   function sync(): void {
-    applyPauses();
     for (const tile of tiles.value) syncPlayer(tile);
   }
   function syncTile(id: string): void {
@@ -94,6 +123,7 @@ export const useWall = defineStore("wall", () => {
     if (tile) syncPlayer(tile);
   }
   function syncPlayer(tile: TileState): void {
+    applyPause(tile);
     const engine = engines.get(tile.id);
     if (!engine) return;
     engine.configure({
@@ -145,12 +175,10 @@ export const useWall = defineStore("wall", () => {
         });
     }
   }
+  // Audio controls synchronize immediately in their actions. Watching them
+  // here as well would reconfigure every player twice on each volume input.
   watch(
     () => [
-      muted.value,
-      volume.value,
-      mixedAudio.value,
-      focused.value,
       privacy.value,
       resourceMode.value,
       zoomed.value,
@@ -165,7 +193,6 @@ export const useWall = defineStore("wall", () => {
   }
   function register(id: string, engine: PlayerEngine): void {
     engines.set(id, engine);
-    applyPauses();
     syncTile(id);
   }
   function unregister(id: string, engine: PlayerEngine): void {
@@ -175,7 +202,9 @@ export const useWall = defineStore("wall", () => {
   function add(media: MediaItem): string | null {
     if (tiles.value.length >= MAX_WALL_TILES)
       return `最多同时播放 ${MAX_WALL_TILES} 个画面`;
-    tiles.value.push(create(media, pausedByAll.value || privacy.value));
+    const tile = create(media, pausedByAll.value || privacy.value);
+    tiles.value.push(tile);
+    applyPause(tile);
     focused.value ??= tiles.value[0]!.id;
     return null;
   }
@@ -183,6 +212,7 @@ export const useWall = defineStore("wall", () => {
     if (media.length > MAX_WALL_TILES)
       throw new Error(`最多同时播放 ${MAX_WALL_TILES} 个画面，请减少选择`);
     dismissRemoval();
+    cancelSampling();
     manualPaused.clear();
     quality.value = {};
     pendingPlay.clear();
@@ -202,15 +232,20 @@ export const useWall = defineStore("wall", () => {
       removed.value = { tile: { ...tile }, index, paused: !!manualPaused.get(id) };
       removalTimer = setTimeout(dismissRemoval, 8000);
     }
+    detachAt(index);
+    sync();
+  }
+  function detachAt(index: number): void {
+    const { id } = tiles.value[index]!;
     manualPaused.delete(id);
+    pendingShuffle.delete(id);
     pendingPlay.delete(id);
     delete quality.value[id];
-    tiles.value = tiles.value.filter((t) => t.id !== id);
+    tiles.value.splice(index, 1);
     if (focused.value === id)
       focused.value =
         tiles.value[Math.min(index, tiles.value.length - 1)]?.id ?? null;
     if (zoomed.value === id) zoomed.value = null;
-    sync();
   }
   function restoreRemoved(): string | null {
     const entry = removed.value;
@@ -227,11 +262,13 @@ export const useWall = defineStore("wall", () => {
   }
   function toggleAll(force?: boolean): void {
     const next = force ?? !playing.value;
+    for (const [id, target] of pendingShuffle)
+      if (target.automatic) pendingShuffle.delete(id);
     pausedByAll.value = !next;
     if (next) resourceMode.value = false;
     tiles.value.forEach((t) => {
-      if (t.status === "error") return;
       manualPaused.set(t.id, !next);
+      if (t.status === "error") return;
       t.paused = !next;
       if (next && t.status === "ended") {
         engines.get(t.id)?.seek(0);
@@ -246,6 +283,7 @@ export const useWall = defineStore("wall", () => {
   function toggle(id: string): void {
     const tile = tiles.value.find((t) => t.id === id);
     if (tile) {
+      if (pendingShuffle.get(id)?.automatic) pendingShuffle.delete(id);
       const play = tile.paused;
       manualPaused.set(id, !play);
       if (play) {
@@ -266,30 +304,24 @@ export const useWall = defineStore("wall", () => {
   function replace(id: string, media: MediaItem): void {
     const tile = tiles.value.find((t) => t.id === id);
     if (!tile) return;
-    const replacement = create(
-      media,
-      !!manualPaused.get(id) || pausedByAll.value || privacy.value,
-    );
-    manualPaused.set(id, !!manualPaused.get(replacement.id));
-    manualPaused.delete(replacement.id);
+    pendingShuffle.delete(id);
+    if (tile.media.id === media.id) return;
+    pendingPlay.delete(id);
     delete quality.value[id];
-    Object.assign(tile, {
-      ...replacement,
-      id: tile.id,
-      locked: tile.locked,
-      volume: tile.volume,
-      muted: tile.muted,
-      speed: tile.speed,
-      loop: tile.loop,
-    });
-    recent.push(media.id);
-    if (recent.length > 20) recent.shift();
+    Object.assign(tile, sourceState(media));
+    applyPause(tile);
+    remember(media.id);
+  }
+  function remember(id: string): void {
+    recent.push(id);
+    if (recent.length > RANDOM_HISTORY_LIMIT) recent.shift();
   }
   function retry(id: string): void {
     const tile = tiles.value.find((t) => t.id === id);
     if (!tile) return;
     tile.error = null;
     tile.status = "loading";
+    pendingShuffle.delete(id);
     pendingPlay.delete(id);
     manualPaused.set(id, false);
     if (suspended(id)) {
@@ -297,50 +329,123 @@ export const useWall = defineStore("wall", () => {
       zoomed.value = null;
     }
     knownFailures.delete(tile.media.id);
+    applyPause(tile);
   }
-  function shuffle(pool: MediaItem[], only?: string): number {
-    randomPool.value = pool;
-    const occupied = new Set(tiles.value.map((t) => t.media.id));
-    let replaced = 0;
-    for (const tile of tiles.value) {
-      if (tile.locked || (only && tile.id !== only)) continue;
-      const candidate = chooseRandom(
-        pool.filter((m) => !knownFailures.has(m.id)),
-        occupied,
-        recent,
-      );
-      if (!candidate) continue;
-      occupied.add(candidate.id);
-      replace(tile.id, candidate);
-      replaced++;
+  // Commit each draw before building the next exclusion list. Manual edits
+  // stay synchronous and invalidate only their own pending replacements.
+  function enqueueSample<T>(operation: () => Promise<T>): Promise<T> {
+    const result = sampleQueue.then(operation);
+    sampleQueue = result.then(() => {}, () => {});
+    return result;
+  }
+  async function sample(amount: number): Promise<MediaItem[] | null> {
+    const exclude = new Set(tiles.value.map((t) => t.media.id));
+    for (const id of knownFailures) exclude.add(id);
+    const items = await library.sampleMedia(amount, [...exclude], recent);
+    if (!items) return null;
+    for (const tile of tiles.value) exclude.add(tile.media.id);
+    return items.filter((m) => !exclude.has(m.id) && !knownFailures.has(m.id));
+  }
+  function eligible({ tile, automatic }: ShuffleTarget): boolean {
+    if (tile.locked || privacy.value) return false;
+    if (!automatic) return true;
+    if (suspended(tile.id)) return false;
+    return tile.status === "ended"
+      ? settings.values.autoNext && !tile.loop
+      : !tile.paused && settings.values.switchInterval > 0;
+  }
+  function runShuffle(targets: ShuffleTarget[]) {
+    const current = (target: ShuffleTarget) =>
+      pendingShuffle.get(target.tile.id) === target && eligible(target);
+    return enqueueSample(async () => {
+      try {
+        const active = targets.filter(current);
+        if (!active.length) return null;
+        const items = await sample(active.length);
+        const valid = active.filter(current);
+        if (!items || !valid.length) return null;
+        let replaced = 0;
+        for (const { tile } of valid) {
+          const media = items[replaced];
+          if (!media) break;
+          replace(tile.id, media);
+          replaced++;
+        }
+        return { replaced, requested: valid.length };
+      } finally {
+        for (const target of targets)
+          if (pendingShuffle.get(target.tile.id) === target)
+            pendingShuffle.delete(target.tile.id);
+      }
+    });
+  }
+  async function shuffle(only?: string) {
+    if (privacy.value || (!only && shuffling.value)) return null;
+    const targets = tiles.value
+      .filter((tile) => !tile.locked && (!only || tile.id === only))
+      .map((tile) => ({ tile, automatic: false }));
+    if (!targets.length) return null;
+    for (const target of targets) pendingShuffle.set(target.tile.id, target);
+    if (!only) shuffling.value = true;
+    try {
+      return await runShuffle(targets);
+    } finally {
+      if (!only) shuffling.value = false;
     }
-    return replaced;
   }
-  function resize(amount: number, pool: MediaItem[]): number {
+  function scheduleAutomatic(tile: TileState): void {
+    const target = { tile, automatic: true };
+    if (pendingShuffle.has(tile.id) || !eligible(target)) return;
+    pendingShuffle.set(tile.id, target);
+    automaticBatch.add(target);
+    // Several videos often reach the same interval within one frame.
+    autoTimer ??= setTimeout(() => {
+      autoTimer = undefined;
+      const batch = [...automaticBatch];
+      automaticBatch.clear();
+      void runShuffle(batch)
+        .then((result) => {
+          if (result && result.replaced < result.requested)
+            autoNotice.value = "可用视频不足，部分画面已保留原片";
+        })
+        .catch(() => { autoNotice.value = "自动换片失败，已保留原片"; });
+    }, 32);
+  }
+  async function resize(amount: number): Promise<number | null> {
     if (!Number.isInteger(amount) || amount < 1 || amount > MAX_WALL_TILES)
       throw new Error(`画面数量应为 1～${MAX_WALL_TILES} 个`);
     if (tiles.value.filter((t) => t.locked).length > amount)
       throw new Error("请先解锁需要关闭的画面");
-    while (tiles.value.length > amount) {
-      const tile = tiles.value.findLast((t) => !t.locked);
-      if (tile) remove(tile.id);
+    const revision = ++resizeRevision;
+    if (privacy.value) return null;
+    if (tiles.value.length >= amount) {
+      // The tile watcher synchronizes surviving players once after the batch.
+      for (let i = tiles.value.length - 1; tiles.value.length > amount; i--)
+        if (!tiles.value[i]!.locked) detachAt(i);
+      return amount;
     }
-    const used = new Set(tiles.value.map((t) => t.media.id));
-    while (tiles.value.length < amount) {
-      const candidate = chooseRandom(pool, used, recent);
-      if (!candidate) break;
-      used.add(candidate.id);
-      add(candidate);
-    }
-    randomPool.value = pool;
-    return tiles.value.length;
+    const initial = tiles.value.length;
+    const current = () => revision === resizeRevision && tiles.value.length === initial;
+    return enqueueSample(async () => {
+      if (!current()) return null;
+      const items = await sample(amount - initial);
+      if (!items || !current()) return null;
+      for (const media of items) {
+        add(media);
+        remember(media.id);
+      }
+      return tiles.value.length;
+    });
   }
   function seek(id: string, seconds: number): void {
     const tile = tiles.value.find((t) => t.id === id);
     if (tile && Number.isFinite(seconds)) {
+      if (pendingShuffle.get(id)?.automatic) pendingShuffle.delete(id);
       tile.progress = Math.max(0, Math.min(tile.duration, seconds));
-      if (tile.status === "ended" && tile.progress < tile.duration)
+      if (tile.status === "ended" && tile.progress < tile.duration) {
+        manualPaused.set(id, true);
         tile.status = "paused";
+      }
     }
     engines.get(id)?.seek(seconds);
   }
@@ -356,8 +461,14 @@ export const useWall = defineStore("wall", () => {
   }
   function setVolume(value: number): void {
     if (!Number.isFinite(value)) return;
-    volume.value = Math.max(0, Math.min(1, value));
+    const next = Math.max(0, Math.min(1, value));
+    if (volume.value === next && muted.value === (next === 0)) return;
+    volume.value = next;
     muted.value = volume.value === 0;
+    sync();
+  }
+  function toggleMute(): void {
+    muted.value = !muted.value;
     sync();
   }
   function setSpeed(value: number): void {
@@ -367,12 +478,17 @@ export const useWall = defineStore("wall", () => {
     sync();
   }
   function setMixedAudio(value: boolean): void {
+    if (mixedAudio.value === value) return;
     mixedAudio.value = value;
     sync();
   }
   function focus(id: string): void {
+    const previous = focused.value;
+    if (id === previous) return;
     focused.value = id;
-    sync();
+    if (mixedAudio.value || muted.value || privacy.value) return;
+    if (previous) syncTile(previous);
+    syncTile(id);
   }
   async function main(id: string): Promise<void> {
     const tile = tiles.value.find((t) => t.id === id);
@@ -391,35 +507,32 @@ export const useWall = defineStore("wall", () => {
     }
   }
   function hide(): void {
+    cancelSampling();
     privacy.value = true;
-    toggleAll(false);
     muted.value = true;
-    sync();
+    toggleAll(false);
   }
   function markError(id: string, message: string): void {
     const tile = tiles.value.find((t) => t.id === id);
     if (tile) {
-      manualPaused.set(id, true);
       tile.error = message;
       tile.status = "error";
       tile.paused = true;
+      if (pendingShuffle.get(id)?.automatic) pendingShuffle.delete(id);
       knownFailures.add(tile.media.id);
+      if (knownFailures.size > MAX_SAMPLE_EXCLUSIONS - MAX_WALL_TILES)
+        knownFailures.delete(knownFailures.values().next().value!);
     }
   }
   function ended(id: string): void {
     const tile = tiles.value.find((t) => t.id === id);
-    if (!tile) return;
-    if (
-      settings.values.autoNext &&
-      !tile.locked &&
-      !tile.loop &&
-      !privacy.value &&
-      shuffle(randomPool.value, id)
-    )
-      return;
+    if (!tile || tile.status === "error" || tile.status === "ended") return;
+    const wasPlaying = !tile.paused;
+    // A natural end pauses this source without changing the user's intent
+    // for a pending replacement. Explicit pause and seek still take priority.
     tile.paused = true;
-    manualPaused.set(id, true);
     tile.status = "ended";
+    if (wasPlaying) scheduleAutomatic(tile);
   }
   function tick(
     id: string,
@@ -430,18 +543,20 @@ export const useWall = defineStore("wall", () => {
     const tile = tiles.value.find((t) => t.id === id);
     if (!tile) return;
     const delta = current - tile.progress;
-    if (delta > 0 && delta < 3 && !tile.paused && !seeking)
+    if (delta > 0 && delta < 3 && !tile.paused && !seeking && !tile.locked)
       tile.playedSeconds += delta / tile.speed;
     tile.progress = current;
     if (Number.isFinite(duration)) tile.duration = duration;
     if (
       settings.values.switchInterval > 0 &&
       tile.playedSeconds >= settings.values.switchInterval &&
+      !tile.paused &&
+      !seeking &&
       !tile.locked &&
       !privacy.value
     ) {
       tile.playedSeconds = 0;
-      shuffle(randomPool.value, id);
+      scheduleAutomatic(tile);
     }
   }
   return {
@@ -460,7 +575,8 @@ export const useWall = defineStore("wall", () => {
     toggleResource,
     retry,
     playing,
-    randomPool,
+    shuffling,
+    autoNotice,
     register,
     unregister,
     sync,
@@ -479,6 +595,7 @@ export const useWall = defineStore("wall", () => {
     seekAll,
     seekPercent,
     setVolume,
+    toggleMute,
     setSpeed,
     setMixedAudio,
     focus,

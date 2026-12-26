@@ -1,14 +1,3 @@
-export function chooseRandom<T extends { id: string }>(
-  candidates: T[],
-  occupied: Set<string>,
-  recent: string[],
-  random = Math.random,
-): T | undefined {
-  const available = candidates.filter((item) => !occupied.has(item.id));
-  const fresh = available.filter((item) => !recent.includes(item.id));
-  const pool = fresh.length ? fresh : available;
-  return pool[Math.floor(random() * pool.length)];
-}
 export function randomStart(
   duration: number,
   enabled: boolean,

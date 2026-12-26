@@ -1,4 +1,10 @@
-import type { LibraryQuery } from "./contracts";
+import {
+  MAX_SAMPLE_EXCLUSIONS,
+  MAX_WALL_TILES,
+  RANDOM_HISTORY_LIMIT,
+  type LibraryQuery,
+  type MediaSampleRequest,
+} from "./contracts";
 import { validateId } from "./validation";
 
 /** Runtime validation is shared by the IPC boundary and background database. */
@@ -17,7 +23,10 @@ export function validateLibraryQuery(value: unknown): LibraryQuery {
   };
   for (const [key, val] of Object.entries(input)) {
     if (val === undefined) continue;
-    if (key === "search") {
+    if (key === "ids") {
+      result.ids = validateMediaIds(val, MAX_WALL_TILES);
+      continue;
+    } else if (key === "search") {
       if (typeof val !== "string" || val.length > 1000)
         throw new Error("搜索关键词过长");
     } else if (key === "rootId") validateId(val);
@@ -51,6 +60,38 @@ export function validateLibraryQuery(value: unknown): LibraryQuery {
   )
     throw new Error("最短时长不能大于最长时长");
   return result as LibraryQuery;
+}
+
+function validateMediaIds(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value) || value.length > limit)
+    throw new Error("视频列表无效");
+  return Array.from(value, validateId);
+}
+
+export function validateMediaSampleRequest(value: unknown): MediaSampleRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("随机换片请求无效");
+  const { query, count, exclude, recent } = value as Record<string, unknown>;
+  if (
+    query === undefined ||
+    Object.keys(value).some(
+      (key) => !["query", "count", "exclude", "recent"].includes(key),
+    )
+  )
+    throw new Error("随机换片请求无效");
+  if (
+    typeof count !== "number" ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > MAX_WALL_TILES
+  )
+    throw new Error("随机换片数量无效");
+  return {
+    query: validateLibraryQuery(query),
+    count,
+    exclude: validateMediaIds(exclude, MAX_SAMPLE_EXCLUSIONS),
+    recent: validateMediaIds(recent, RANDOM_HISTORY_LIMIT),
+  };
 }
 
 export const resolutionBounds: Record<string, [number, number | null]> = {

@@ -201,10 +201,7 @@ onBeforeUnmount(() => {
                 class="unified-mute"
                 :aria-label="wall.muted ? '取消统一静音' : '统一静音'"
                 :aria-pressed="wall.muted"
-                @click="
-                  wall.muted = !wall.muted;
-                  wall.sync();
-                "
+                @click="wall.toggleMute()"
               >
                 <Icon
                   :name="wall.muted || !wall.volume ? 'muted' : 'volume'"

@@ -14,6 +14,7 @@ import { join, extname, basename } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   validateLibraryQuery,
+  validateMediaSampleRequest,
   resolutionBounds,
 } from "../src/shared/library-query";
 import type {
@@ -21,6 +22,7 @@ import type {
   LibraryQuery,
   LibraryRoot,
   MediaItem,
+  MediaSampleRequest,
   ScanProgress,
   ScanRequest,
 } from "../src/shared/contracts";
@@ -78,7 +80,9 @@ export class Library {
       CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,recursive INTEGER NOT NULL,available INTEGER NOT NULL DEFAULT 1);
       CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL,size REAL NOT NULL,mtime REAL NOT NULL,duration REAL,width INTEGER,height INTEGER,fps REAL,codec TEXT,audioCodec TEXT,status TEXT NOT NULL,thumbnail INTEGER NOT NULL DEFAULT 0,favorite INTEGER NOT NULL DEFAULT 0,error TEXT);
       CREATE TABLE IF NOT EXISTS media_roots(media_id TEXT REFERENCES media(id) ON DELETE CASCADE,root_id TEXT REFERENCES roots(id) ON DELETE CASCADE,PRIMARY KEY(media_id,root_id));
-      CREATE INDEX IF NOT EXISTS idx_media_name ON media(name); CREATE INDEX IF NOT EXISTS idx_media_roots_root ON media_roots(root_id);
+      CREATE INDEX IF NOT EXISTS idx_media_name_nocase ON media(name COLLATE NOCASE,id);
+      DROP INDEX IF EXISTS idx_media_name;
+      CREATE INDEX IF NOT EXISTS idx_media_roots_root ON media_roots(root_id);
       PRAGMA user_version=1;`);
     await this.persist();
   }
@@ -114,10 +118,13 @@ export class Library {
       thumbnail: !!row.thumbnail,
     } as unknown as MediaItem;
   }
-  query(query: LibraryQuery = {}): LibraryPage {
-    query = validateLibraryQuery(query);
+  private filters(query: LibraryQuery) {
     const conditions: string[] = [],
       params: SqlValue[] = [];
+    if (query.ids) {
+      conditions.push("id IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(query.ids));
+    }
     if (query.search) {
       conditions.push("(name LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\')");
       const term = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -161,6 +168,11 @@ export class Library {
         params.push(max);
       }
     }
+    return { conditions, params };
+  }
+  query(query: LibraryQuery = {}): LibraryPage {
+    query = validateLibraryQuery(query);
+    const { conditions, params } = this.filters(query);
     const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
     const sort = ["name", "duration", "size", "width", "path"].includes(
       query.sort || "",
@@ -181,6 +193,27 @@ export class Library {
         [...params, limit, offset],
       ).map((r) => this.media(r)),
     };
+  }
+  sampleMedia(request: MediaSampleRequest): MediaItem[] {
+    const { query, count, exclude, recent } = validateMediaSampleRequest(request);
+    const { conditions, params } = this.filters(query);
+    conditions.push(
+      "status IN ('ready','pending')",
+      "id NOT IN (SELECT value FROM json_each(?))",
+    );
+    // Rank only row IDs, then fetch complete records for the selected tiles.
+    return this.rows(
+      `WITH picks AS MATERIALIZED (
+         SELECT rowid AS media_row,
+                id IN (SELECT value FROM json_each(?)) AS cooled,
+                random() AS draw
+         FROM media WHERE ${conditions.join(" AND ")}
+         ORDER BY cooled, draw LIMIT ?
+       )
+       SELECT m.* FROM picks JOIN media m ON m.rowid=picks.media_row
+       ORDER BY picks.cooled, picks.draw`,
+      [JSON.stringify(recent), ...params, JSON.stringify(exclude), count],
+    ).map((row) => this.media(row));
   }
   roots(): LibraryRoot[] {
     return this.rows("SELECT * FROM roots ORDER BY path").map(

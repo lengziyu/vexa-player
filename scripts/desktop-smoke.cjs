@@ -496,8 +496,12 @@ async function exerciseWallEditing(fixtures) {
   await drawer.getByRole("searchbox", { name: "选片搜索", exact: true }).fill("05-video.mp4");
   const beforePausedReplacement = await replacement.getAttribute("src");
   await drawer.getByRole("button", { name: "替换为 05-video.mp4", exact: true }).click();
-  await until(async () => await replacement.getAttribute("src") !== beforePausedReplacement && await replacement.evaluate(video => video.readyState >= 2));
-  check("replacement preserves global pause", await videos.evaluateAll(list => list.every(video => video.paused)));
+  await until(async () => await replacement.evaluate((video, previous) =>
+    video.currentSrc !== previous && video.currentSrc === video.src && video.readyState >= 2 &&
+    !!video.closest(".video-tile").querySelector('.tile-center-play[aria-label="播放此画面"]'),
+    beforePausedReplacement));
+  check("paused replacement finishes loading and shows the play control",
+    await videos.evaluateAll(list => list.every(video => video.paused)));
   await drawer.getByRole("searchbox", { name: "选片搜索", exact: true }).press("Escape");
   await drawer.waitFor({ state: "detached" });
   check("Escape closes the drawer and restores its trigger focus",
@@ -520,6 +524,22 @@ async function exerciseWallEditing(fixtures) {
   await until(async () => await videos.count() === 3);
   check("fullscreen add and remove preserve unrelated playback",
     await original.evaluate(video => video.isConnected && !video.paused));
+  const lastTile = page.locator(".video-tile").last();
+  const previousSource = await videos.last().getAttribute("src");
+  await lastTile.hover();
+  await page.keyboard.press("r");
+  await page.waitForFunction(previous => {
+    const video = [...document.querySelectorAll(".video-tile video")].at(-1);
+    return video.currentSrc !== previous && video.readyState >= 2 && !video.paused;
+  }, previousSource);
+  check("single-tile shuffle keeps feedback in fullscreen without interrupting the other players",
+    await page.locator(".wall-panel .toast-message").isVisible() &&
+    await original.evaluate(video => video.isConnected && !video.paused));
+  await lastTile.hover();
+  await lastTile.getByRole("button", { name: "画面信息", exact: true }).click();
+  check("video details are visible within the fullscreen wall",
+    await page.getByRole("dialog").evaluate(dialog => document.fullscreenElement.contains(dialog)));
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
   await exitFullscreen();
   await page.getByRole("button", { name: "播放中添加视频", exact: true }).click();
   await app.evaluate(({ dialog }, file) => {
@@ -800,6 +820,10 @@ async function main() {
   await page.locator(".library-card").nth(0).click();
   await page.locator(".library-card").nth(1).click();
   await page.locator(".library-card").nth(2).click();
+  await page.getByRole("button", { name: "查看已选", exact: true }).click();
+  await page.getByRole("dialog", { name: "已选视频", exact: true }).waitFor();
+  await page.screenshot({ path: join(screenshots, "light-library-selected.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "创建播放墙", exact: true }).click();
   await page.waitForFunction(
     () =>
@@ -860,13 +884,12 @@ async function main() {
     .getByRole("button", { name: "播放此画面", exact: true })
     .click();
   await page.locator(".video-tile").nth(2).hover();
-  // Exercise keyboard activation here: on compact tiles the title can overlap
-  // the center hit point. The first tile above already tests pointer activation.
+  // Compact titles must leave the actual pause button clickable.
   await page
     .locator(".video-tile")
     .nth(2)
     .getByRole("button", { name: "暂停此画面", exact: true })
-    .press("Space");
+    .click();
   await page.getByRole("button", { name: "暂停非主画面", exact: true }).click();
   await until(
     async () =>
@@ -1042,17 +1065,34 @@ async function main() {
     .first()
     .getByRole("button", { name: "锁定画面", exact: true })
     .click();
-  const lockedSource = await page
-    .locator(".video-tile video")
-    .first()
-    .getAttribute("src");
+  await page.getByRole("button", { name: "暂停非主画面", exact: true }).click();
+  const wallVideos = page.locator(".video-tile video");
+  const beforeShuffle = await wallVideos.evaluateAll(videos => videos.map(v => v.src));
   await page.getByRole("button", { name: "随机换片", exact: true }).click();
-  await page.waitForTimeout(800);
+  await page.waitForFunction(previous => {
+    const videos = [...document.querySelectorAll(".video-tile video")];
+    return videos.length === previous.length && videos.every((v, i) =>
+      (i === 0 || v.currentSrc !== previous[i]) && v.currentSrc === v.src &&
+      v.readyState >= 2 && !v.closest(".video-tile").querySelector(".tile-loading"));
+  }, beforeShuffle);
+  const shuffled = await wallVideos.evaluateAll(videos => videos.map(v => ({
+    src: v.currentSrc, paused: v.paused, main: !!v.closest(".video-tile").querySelector(".tile-badge"),
+  })));
   check(
     "locked frame survives random replacement",
-    lockedSource ===
-      (await page.locator(".video-tile video").first().getAttribute("src")),
+    shuffled[0].src === beforeShuffle[0],
   );
+  check(
+    "shuffle replaces every unlocked video with distinct sources outside the original wall",
+    shuffled.slice(1).every(v => !beforeShuffle.includes(v.src)) &&
+      new Set(shuffled.map(v => v.src)).size === beforeShuffle.length,
+  );
+  check(
+    "resource mode keeps only the main player running after shuffle",
+    shuffled.filter(v => v.main).length === 1 && shuffled.every(v => v.paused === !v.main),
+    shuffled,
+  );
+  await page.getByRole("button", { name: "恢复暂停画面", exact: true }).click();
   await page.locator(".video-tile").first().hover();
   await page
     .locator(".video-tile")
@@ -1079,7 +1119,24 @@ async function main() {
   await page.getByRole("button", { name: "偏好设置", exact: true }).click();
   await page.getByRole("button", { name: "深色", exact: true }).click();
   const autoNext = page.getByRole("button", { name: "结束后自动换片", exact: true });
-  if (await autoNext.getAttribute("aria-pressed") === "true") await autoNext.click();
+  if (await autoNext.getAttribute("aria-pressed") !== "true") await autoNext.click();
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
+  const endingTile = page.locator(".video-tile").last();
+  await endingTile.hover();
+  await endingTile.getByRole("button", { name: "播放此画面", exact: true }).click();
+  const beforeEnd = await wallVideos.last().evaluate(video => {
+    video.currentTime = video.duration - 0.1;
+    return video.currentSrc;
+  });
+  await page.waitForFunction(previous => {
+    const video = [...document.querySelectorAll(".video-tile video")].at(-1);
+    return video.currentSrc !== previous && video.readyState >= 2 && video.currentTime > 0 && !video.paused;
+  }, beforeEnd);
+  check("opt-in auto-next plays the new source and keeps the other tiles paused",
+    await wallVideos.evaluateAll(videos => videos.slice(0, -1).every(video => video.paused)));
+  await page.getByRole("button", { name: "全部暂停", exact: true }).click();
+  await page.getByRole("button", { name: "偏好设置", exact: true }).click();
+  await autoNext.click();
   await page.getByRole("button", { name: "关闭弹窗" }).click();
   for (const count of [4, 9, 16]) {
     await page.locator(".subtle-button").click();
@@ -1155,13 +1212,30 @@ async function main() {
     if (count === 16) {
       await page.getByRole("button", { name: "全屏播放墙", exact: true }).click();
       await waitForFullscreen(true);
+      // The DOM fullscreen event can precede the native Windows resize.
+      if (process.platform === "win32")
+        await page.waitForFunction(() =>
+          Math.abs(innerWidth - screen.width) <= 1 && Math.abs(innerHeight - screen.height) <= 1,
+        );
+      await page.locator(".wall-panel.is-fullscreen .performance-notice").waitFor();
       const withNotice = await page.locator(".video-wall").boundingBox();
       await page.getByRole("button", { name: "暂停非主画面", exact: true }).click();
       await page.locator(".performance-notice").waitFor({ state: "detached" });
       const withoutNotice = await page.locator(".video-wall").boundingBox();
       check("fullscreen resource notice does not resize the playback wall",
         Math.abs(withNotice.height - withoutNotice.height) < 1 &&
-        Math.abs(withNotice.width - withoutNotice.width) < 1);
+        Math.abs(withNotice.width - withoutNotice.width) < 1,
+        { withNotice, withoutNotice });
+      check("dense fullscreen layout avoids overlapping or clipped video tiles",
+        await page.locator(".video-wall").evaluate(wall => {
+          const bounds = wall.getBoundingClientRect();
+          const boxes = [...wall.querySelectorAll(".video-tile")].map(tile => tile.getBoundingClientRect());
+          return boxes.length === 16 && boxes.every((a, i) =>
+            a.width > 0 && a.height > 0 && a.left >= bounds.left - 1 && a.top >= bounds.top - 1 &&
+            a.right <= bounds.right + 1 && a.bottom <= bounds.bottom + 1 &&
+            boxes.slice(i + 1).every(b =>
+              a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+        }));
       await page.getByRole("button", { name: "恢复暂停画面", exact: true }).click();
       await exitFullscreen();
     }
@@ -1200,8 +1274,12 @@ async function main() {
         .locator(".video-tile video")
         .evaluateAll((videos) => videos.every((v) => v.paused))),
   );
-  await search.fill("");
-  await page.waitForTimeout(350);
+  await search.press("ControlOrMeta+a");
+  check("select all in the search box selects text only",
+    await search.evaluate((input) => input.selectionEnd - input.selectionStart === input.value.length) &&
+    !(await page.locator(".selection-bar").count()));
+  await page.getByRole("button", { name: "清空搜索", exact: true }).click();
+  await page.locator('.virtual-media-grid[data-total="17"]').waitFor();
   const wallCountBeforeFavorite = await page.locator(".video-tile").count();
   await page
     .locator(".library-card")
@@ -1311,6 +1389,15 @@ async function main() {
     (await page.locator(".library-card").count()) < 60,
     { indexed: 3017, rendered: await page.locator(".library-card").count() },
   );
+  const sample = await page.evaluate(() =>
+    window.vexa.sampleMedia({ query: {}, count: 32, exclude: [], recent: [] }),
+  );
+  check(
+    "sampling 3017 records returns all 16 playable videos without missing or broken entries",
+    sample.length === 16 && new Set(sample.map(m => m.id)).size === 16 &&
+      sample.every(m => m.status === "ready"),
+    { count: sample.length, statuses: sample.map(m => m.status) },
+  );
   await page.locator(".library-card").first().click();
   await page.evaluate(() =>
     window.scrollTo(0, document.documentElement.scrollHeight),
@@ -1332,18 +1419,17 @@ async function main() {
     .click({ modifiers: ["Shift"] });
   await until(
     async () =>
-      (await page.locator(".selection-bar strong").textContent()) === "3017",
+      (await page.locator(".selection-bar strong").textContent()) === "16",
   );
-  check("shift selection spans unloaded library pages", true);
+  check("shift selection across 3017 records skips missing and broken videos", true);
   await page.getByRole("button", { name: "取消选择", exact: true }).click();
   await page.locator(".library-card").last().focus();
   await page.keyboard.press("ControlOrMeta+a");
   await until(
     async () =>
-      (await page.locator(".selection-bar strong").textContent()) === "3017",
+      (await page.locator(".selection-bar strong").textContent()) === "16",
   );
-  check("select all includes the complete filtered library", true);
-  await page.getByRole("button", { name: "取消选择", exact: true }).click();
+  check("select all includes all 16 available videos across unloaded pages", true);
   await page.evaluate(() => window.scrollTo(0, 0));
   await selectOption(
     page.getByRole("combobox", { name: "按分辨率筛选", exact: true }),
@@ -1363,11 +1449,14 @@ async function main() {
       "1500",
   );
   check("portrait 1080p uses short edge resolution with status filter", true);
+  await page.getByText("筛选外 16 个", { exact: true }).waitFor();
+  check("hidden picks are retained and counted across filter changes", true);
   await page.getByRole("button", { name: "全选当前列表", exact: true }).click();
-  await until(async () =>
-    (await page.locator(".selection-bar strong").textContent()) === "1500",
+  await page.getByText("当前列表没有可选的视频，已保留原选择").waitFor();
+  check(
+    "select all on 1500 missing files preserves the previous valid picks",
+    (await page.locator(".selection-bar strong").textContent()) === "16",
   );
-  check("visible select-all action selects every filtered page", true);
   await page.getByRole("button", { name: "取消选择", exact: true }).click();
   check(
     "cancel clears the complete filtered selection",

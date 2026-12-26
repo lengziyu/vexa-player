@@ -40,7 +40,10 @@ import {
 } from "../src/shared/contracts";
 import { validateId, validateSettings } from "../src/shared/validation";
 import { byteRange } from "./range";
-import { validateLibraryQuery } from "../src/shared/library-query";
+import {
+  validateLibraryQuery,
+  validateMediaSampleRequest,
+} from "../src/shared/library-query";
 import { APP_ID, APP_NAME, applicationIcon, brandAsset, trayIcon } from "./branding";
 
 // Keep the existing data/cache locations when giving Electron its display name.
@@ -463,6 +466,9 @@ function registerIpc(): void {
   handle("library:query", (query) => {
     return rpc("query", validateLibraryQuery(query));
   });
+  handle("library:sample", (request) =>
+    rpc("sampleMedia", validateMediaSampleRequest(request)),
+  );
   handle("library:roots", () => rpc("roots"));
   handle("library:refresh", () => rpc("refresh"));
   handle("library:cancel", () => rpc("cancel"));

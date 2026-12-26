@@ -4,6 +4,8 @@ export type LayoutMode = "smart" | "focus" | "grid";
 export type ThumbnailSize = "small" | "medium" | "large";
 export const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5] as const;
 export const MAX_WALL_TILES = 32;
+export const RANDOM_HISTORY_LIMIT = 20;
+export const MAX_SAMPLE_EXCLUSIONS = 10_000;
 export const HIGH_WALL_TILE_COUNT = 16;
 export const WALL_TILE_PRESETS = [
   1, 2, 3, 4, 6, 9, 12, 16, 20, 24, 28, 32,
@@ -62,6 +64,8 @@ export interface LibraryRoot {
   available: boolean;
 }
 export interface LibraryQuery {
+  /** Restrict the query to an existing wall-sized selection. */
+  ids?: string[];
   search?: string;
   rootId?: string;
   favorites?: boolean;
@@ -78,6 +82,12 @@ export interface LibraryQuery {
 export interface LibraryPage {
   items: MediaItem[];
   total: number;
+}
+export interface MediaSampleRequest {
+  query: LibraryQuery;
+  count: number;
+  exclude: string[];
+  recent: string[];
 }
 export interface ScanProgress {
   id: string;
@@ -104,6 +114,7 @@ export interface DesktopApi {
   scan(request: ScanRequest): Promise<string>;
   cancelScan(): Promise<void>;
   queryLibrary(query: LibraryQuery): Promise<LibraryPage>;
+  sampleMedia(request: MediaSampleRequest): Promise<MediaItem[]>;
   roots(): Promise<LibraryRoot[]>;
   refresh(): Promise<string>;
   favorite(id: string, favorite: boolean): Promise<void>;

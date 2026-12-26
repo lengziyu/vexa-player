@@ -7,6 +7,7 @@ const library = new Library(workerData, (progress) =>
 const ready = library.init();
 const methods = {
   query: library.query.bind(library),
+  sampleMedia: library.sampleMedia.bind(library),
   roots: library.roots.bind(library),
   getMedia: library.getMedia.bind(library),
   favorite: library.favorite.bind(library),

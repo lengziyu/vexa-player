@@ -142,6 +142,22 @@ async function main() {
   const states = await page.locator('.video-tile video').evaluateAll(v => v.map(e => ({ time: e.currentTime, paused: e.paused, error: e.error?.code, frames: e.getVideoPlaybackQuality().totalVideoFrames })));
   report.continuity = states.map((state, i) => ({ ...state, before: framesBefore[i] }));
   check('all 24 players continue advancing after repeated control operations', states.every((e, i) => !e.paused && !e.error && e.time > framesBefore[i].time + 0.5 && e.frames > framesBefore[i].frames));
+  await page.getByRole('button', { name: '收起统一播放设置', exact: true }).click();
+  const first = page.locator('.video-tile').first();
+  await first.hover();
+  await first.getByRole('button', { name: '暂停此画面', exact: true }).click();
+  check('the compact tile center accepts a mouse click without pausing other videos',
+    await page.locator('.video-tile video').evaluateAll(videos => videos[0].paused && videos.slice(1).every(v => !v.paused)));
+  await first.getByRole('button', { name: '播放此画面', exact: true }).click();
+  await until(() => first.locator('video').evaluate(video => !video.paused));
+  await first.press('Enter');
+  await first.getByRole('combobox', { name: '此画面倍速', exact: true }).waitFor();
+  check('enlarging a compact tile restores individual controls and excludes hidden tiles from focus',
+    await first.evaluate(el => el.classList.contains('zoomed')) &&
+    await page.locator('.video-tile[inert]').count() === streams - 1);
+  await first.getByRole('button', { name: '还原画面', exact: true }).click();
+  await until(async () => await page.locator('.video-tile[inert], .video-tile.zoomed').count() === 0);
+  check('restoring from the expanded tile keeps every player mounted', await page.locator('.video-tile video').count() === streams);
   check('no renderer errors', report.errors.length === 0);
   report.success = true;
 }

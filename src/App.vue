@@ -13,6 +13,8 @@ import SettingsPanel from "./components/SettingsPanel.vue";
 import LibraryFilters from "./components/LibraryFilters.vue";
 import VirtualMediaGrid from "./components/VirtualMediaGrid.vue";
 import MediaCard from "./components/MediaCard.vue";
+import LibrarySelectionBar from "./components/LibrarySelectionBar.vue";
+import LibraryQuickPick from "./components/LibraryQuickPick.vue";
 import WallControls from "./components/WallControls.vue";
 import WallMediaDrawer from "./components/WallMediaDrawer.vue";
 import DownloadsPanel from "./components/DownloadsPanel.vue";
@@ -49,7 +51,6 @@ const toastMessage = ref(""),
   modalElement = ref<HTMLElement>(),
   recursive = ref(true),
   countMenu = ref(false),
-  scope = ref<"current" | "all">("current"),
   fullscreen = ref(false),
   wallControlsOpen = ref(false),
   wallPickerOpen = ref(false),
@@ -110,6 +111,10 @@ const mountedTiles = computed(() =>
 );
 const isLibrary = computed(
   () => view.value === "library" || view.value === "favorites",
+);
+const wallMediaIds = computed(() => new Set(wall.tiles.map((tile) => tile.media.id)));
+const allLocked = computed(
+  () => wall.tiles.length > 0 && wall.tiles.every((tile) => tile.locked),
 );
 const { idle: controlsIdle, wake: wakeControls } = useIdleControls(
   () =>
@@ -270,9 +275,6 @@ async function drop(event: DragEvent): Promise<void> {
     error(e);
   }
 }
-async function pool(): Promise<MediaItem[]> {
-  return library.candidates(scope.value);
-}
 function openPicker(id: string | null = null): void {
   if (!wallPickerOpen.value) pickerFocus = document.activeElement as HTMLElement;
   pickerTarget.value = id;
@@ -300,7 +302,6 @@ function chooseForWall(media: MediaItem): void {
     const message = wall.add(media);
     if (message) return notify(message);
   }
-  void pool().then((media) => { wall.randomPool = media; }).catch(error);
 }
 async function importDuringPlayback(): Promise<void> {
   try {
@@ -314,11 +315,15 @@ function undoRemove(): void {
 }
 async function shuffle(id?: string): Promise<void> {
   try {
-    const count = wall.shuffle(await pool(), id);
+    const result = await wall.shuffle(id);
+    if (!result) return;
+    const { replaced, requested } = result;
     notify(
-      count
-        ? `新的片刻已就位 · 已替换 ${count} 个画面`
-        : "没有新的可用候选，试试解锁或导入更多视频",
+      !replaced
+        ? "没有其他可用视频，试试切换随机来源或导入更多视频"
+        : replaced < requested
+          ? `已替换 ${replaced} 个画面，可用视频不足，另 ${requested - replaced} 个保持不变`
+          : `已替换 ${replaced} 个画面`,
     );
   } catch (e) {
     error(e);
@@ -327,7 +332,8 @@ async function shuffle(id?: string): Promise<void> {
 async function setCount(count: number): Promise<void> {
   countMenu.value = false;
   try {
-    const actual = wall.resize(count, await pool());
+    const actual = await wall.resize(count);
+    if (actual === null) return;
     if (!actual) return notify("先导入一些视频，让放映室开始运转");
     await go("wall");
     notify(
@@ -339,16 +345,32 @@ async function setCount(count: number): Promise<void> {
     error(e);
   }
 }
-async function playSelected(replace = false): Promise<void> {
-  const chosen = [...library.selection.values()];
-  if (!chosen.length) return;
-  if (replace) {
+function clearSelection(): void {
+  if (library.selecting) return;
+  library.selection.clear();
+  selectedIndex.value = null;
+}
+function removeChoice(id: string): void {
+  if (library.selecting) return;
+  library.selection.delete(id);
+  selectedIndex.value = null;
+}
+async function playSelected(action: "create" | "append" | "replace"): Promise<void> {
+  const chosen = library.selectedItems;
+  if (!chosen.length || library.selecting || library.loading) return;
+  if (chosen.some((m) => m.status !== "ready"))
+    return notify("已选中有文件不可用，请先在已选列表中移除");
+  if (action === "replace") {
     if (chosen.length !== 1) return notify("替换画面时，请只选择一个视频");
     if (!wall.focused) return notify("请先在播放墙选择一个画面");
     wall.replace(wall.focused, chosen[0]!);
+  } else if (action === "append") {
+    const remaining = MAX_WALL_TILES - wall.tiles.length;
+    if (chosen.length > remaining)
+      return notify(`播放墙还能追加 ${remaining} 个，请先调整选择`);
+    for (const media of chosen) wall.add(media);
+    wall.zoomed = null;
   } else {
-    if (chosen.length > MAX_WALL_TILES)
-      return notify(`最多同时播放 ${MAX_WALL_TILES} 个，请减少选择`);
     if (
       wall.tiles.some((t) => t.locked) &&
       !confirm("创建新墙将结束当前播放，包括锁定的画面。继续吗？")
@@ -356,8 +378,7 @@ async function playSelected(replace = false): Promise<void> {
       return;
     wall.newWall(chosen);
   }
-  library.selection.clear();
-  wall.randomPool = await pool();
+  clearSelection();
   await go("wall");
 }
 async function add(media: MediaItem): Promise<void> {
@@ -365,7 +386,6 @@ async function add(media: MediaItem): Promise<void> {
     return notify(media.error || "文件当前不可用");
   const message = wall.add(media);
   if (message) return notify(message);
-  wall.randomPool = await pool();
   await go("wall");
 }
 async function select(
@@ -373,14 +393,28 @@ async function select(
   index: number,
   event: MouseEvent | KeyboardEvent,
 ): Promise<void> {
-  if (event.shiftKey && selectedIndex.value !== null) {
-    await library.selectRange(selectedIndex.value, index).catch(error);
-  } else library.select(media);
-  selectedIndex.value = index;
-}
-async function selectAll(): Promise<void> {
+  if (library.selecting) return;
   try {
-    await library.selectRange(0, library.total - 1);
+    const range = event.shiftKey && selectedIndex.value !== null;
+    const message = range
+      ? await library.selectRange(selectedIndex.value!, index)
+      : library.select(media);
+    if (message) notify(message);
+    if (!range && !message) selectedIndex.value = library.selection.size ? index : null;
+  } catch (e) {
+    error(e);
+  }
+}
+async function selectBatch(
+  mode: "fill" | "first" | "random" = "fill",
+  count = MAX_WALL_TILES,
+  exclude: string[] = [],
+): Promise<void> {
+  if (!library.total || library.selecting || library.loading) return;
+  try {
+    selectedIndex.value = null;
+    const message = await library.selectBatch(mode, count, exclude);
+    if (message) notify(message);
   } catch (e) {
     error(e);
   }
@@ -501,6 +535,10 @@ function keyboard(event: KeyboardEvent): void {
     else if (wallPickerOpen.value) closePicker();
     else if (wallControlsOpen.value) wallControlsOpen.value = false;
     else if (countMenu.value) countMenu.value = false;
+    else if (isLibrary.value && event.target === searchElement.value) {
+      if (library.search) library.search = "";
+      else searchElement.value?.blur();
+    } else if (isLibrary.value && library.selection.size) clearSelection();
     else if (wall.zoomed) wall.zoomed = null;
     return;
   }
@@ -517,7 +555,7 @@ function keyboard(event: KeyboardEvent): void {
     isLibrary.value
   ) {
     event.preventDefault();
-    selectAll();
+    if (!event.repeat) void selectBatch();
     return;
   }
   if (event.key === "/") {
@@ -536,10 +574,8 @@ function keyboard(event: KeyboardEvent): void {
     else notify("这个画面已锁定");
   } else if (event.key.toLowerCase() === "k" && wall.focused)
     wall.toggle(wall.focused);
-  else if (event.key.toLowerCase() === "m") {
-    wall.muted = !wall.muted;
-    wall.sync();
-  } else if (event.key.toLowerCase() === "f") void toggleFullscreen();
+  else if (event.key.toLowerCase() === "m") wall.toggleMute();
+  else if (event.key.toLowerCase() === "f") void toggleFullscreen();
   else if (
     (event.key === "ArrowRight" || event.key === "ArrowLeft") &&
     wall.focused
@@ -553,6 +589,13 @@ function keyboard(event: KeyboardEvent): void {
       );
   }
 }
+watch(
+  () => wall.autoNotice,
+  (message) => {
+    if (message && !wall.privacy) notify(message);
+    wall.autoNotice = "";
+  },
+);
 watch(
   () => library.queryKey,
   (key, previous) => {
@@ -633,7 +676,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" @dragover.prevent @drop="drop">
+  <div class="app-shell" :class="{ 'has-choices': isLibrary && library.selection.size }" @dragover.prevent @drop="drop">
     <aside class="sidebar">
       <button class="brand" aria-label="Vexa 首页" @click="go('home')">
         <span class="brand-mark"
@@ -786,13 +829,19 @@ onBeforeUnmount(() => {
           }}</strong
           ><span class="version-tag">EARLY ACCESS</span>
         </div>
-        <label class="search-field"
+        <div class="search-field"
           ><Icon name="search" :size="14" /><input
             ref="searchElement"
             v-model="library.search"
             placeholder="寻找一个喜欢的画面…"
             aria-label="搜索视频"
-          /><kbd>/</kbd></label
+          /><button
+            v-if="library.search"
+            class="search-clear"
+            aria-label="清空搜索"
+            @click="library.search = ''; searchElement?.focus()"
+          ><Icon name="close" :size="13" /></button>
+          <kbd v-else>/</kbd></div
         >
         <div class="topbar-actions">
           <button
@@ -895,7 +944,7 @@ onBeforeUnmount(() => {
                   @keydown.enter.stop
                 ><Icon name="plus" :size="14" />添加视频</button>
                 <SelectMenu
-                  v-model="scope"
+                  v-model="library.randomScope"
                   label="随机来源"
                   compact
                   :options="
@@ -1173,9 +1222,9 @@ onBeforeUnmount(() => {
               ><span class="toolbar-divider"></span
               ><button
                 class="icon-button accent"
-                :disabled="!wall.tiles.length"
+                :disabled="!wall.tiles.length || allLocked || wall.shuffling"
                 aria-label="随机换片"
-                title="更换未锁定画面"
+                :title="allLocked ? '所有画面已锁定，请先解锁' : '更换未锁定画面'"
                 @click="shuffle()"
               >
                 <Icon name="shuffle" /></button
@@ -1199,10 +1248,7 @@ onBeforeUnmount(() => {
                 class="icon-button"
                 :aria-pressed="wall.muted"
                 :aria-label="wall.muted ? '取消全局静音' : '全局静音'"
-                @click="
-                  wall.muted = !wall.muted;
-                  wall.sync();
-                "
+                @click="wall.toggleMute()"
               >
                 <Icon :name="wall.muted ? 'muted' : 'volume'" /></button
               ><input
@@ -1291,26 +1337,21 @@ onBeforeUnmount(() => {
             <div class="library-pills">
               <button
                 :class="{ selected: !library.rootId }"
-                @click="
-                  library.rootId = '';
-                  library.load().catch(error);
-                "
+                @click="library.rootId = ''"
               >
-                全部视频</button
+                {{ library.favorites ? "全部收藏" : "全部视频" }}</button
               ><span>{{ library.total }} 个视频</span>
             </div>
             <div class="library-actions">
-              <button
-                class="button secondary small"
-                :disabled="!library.total || library.loading || library.selecting"
-                :aria-busy="library.selecting"
-                aria-label="全选当前列表"
-                title="选择当前筛选结果中的全部视频（Ctrl+A）"
-                @click="selectAll"
-              >
-                <Icon :name="library.selecting ? 'loading' : 'check'" :size="14" />
-                {{ library.selecting ? "选择中…" : "全选" }}
-              </button>
+              <LibraryQuickPick
+                v-if="isLibrary"
+                :total="library.total"
+                :busy="library.loading || library.selecting"
+                :wall-count="wall.tiles.length"
+                :selected="library.selection.size"
+                @pick="selectBatch"
+                @pick-new="selectBatch('random', MAX_WALL_TILES - wall.tiles.length, [...wallMediaIds])"
+              />
               <div class="sort-controls">
                 <SelectMenu
                   v-model="library.sort"
@@ -1327,12 +1368,13 @@ onBeforeUnmount(() => {
                 /><button
                   class="icon-button"
                   aria-label="切换排序方向"
+                  :title="library.direction === 'asc' ? '当前升序，点击降序' : '当前降序，点击升序'"
                   @click="
                     library.direction =
                       library.direction === 'asc' ? 'desc' : 'asc'
                   "
                 >
-                  <Icon name="sliders" :size="15" />
+                  <Icon :name="library.direction === 'asc' ? 'ascending' : 'descending'" :size="16" />
                 </button>
               </div>
             </div>
@@ -1351,7 +1393,8 @@ onBeforeUnmount(() => {
             <template #default="{ media, index }"
               ><MediaCard
                 :media="media"
-                :selected="library.selection.has(media.id)"
+                :order="library.selectedOrder.get(media.id)"
+                :on-wall="wallMediaIds.has(media.id)"
                 @select="(event) => select(media, index, event)"
                 @play="add(media)"
                 @favorite="library.favorite(media).catch(error)"
@@ -1401,24 +1444,20 @@ onBeforeUnmount(() => {
                     : ""
             }}
           </div>
-          <div v-if="library.selection.size" class="selection-bar">
-            <span
-              >已选 <strong>{{ library.selection.size }}</strong> 个<span
-                v-if="library.selection.size > MAX_WALL_TILES"
-                >（最多同时播放 {{ MAX_WALL_TILES }} 个）</span
-              ></span
-            ><button class="text-button" @click="library.selection.clear()">
-              取消选择</button
-            ><button
-              v-if="wall.focused && library.selection.size === 1"
-              class="button secondary small"
-              @click="playSelected(true)"
-            >
-              替换焦点画面</button
-            ><button class="button primary" @click="playSelected()">
-              <Icon name="play" :size="14" />创建播放墙
-            </button>
-          </div>
+          <LibrarySelectionBar
+            v-if="isLibrary && library.selection.size"
+            :items="library.selectedItems"
+            :busy="library.selecting || library.loading"
+            :can-replace="!!wall.focused"
+            :wall-count="wall.tiles.length"
+            :hidden-count="library.hiddenCount"
+            @clear="clearSelection"
+            @remove="removeChoice"
+            @promote="library.promote"
+            @create="playSelected('create')"
+            @append="playSelected('append')"
+            @replace="playSelected('replace')"
+          />
         </div>
         <footer class="workspace-footer">
           <span
@@ -1461,6 +1500,7 @@ onBeforeUnmount(() => {
         <Icon name="close" :size="13" />
       </button>
     </div>
+    <Teleport :to="panelElement || 'body'" :disabled="!fullscreen">
     <Transition name="toast"
       ><div v-if="toastMessage" class="toast-message" role="status">
         <Icon name="info" :size="15" />{{ toastMessage }}
@@ -1582,5 +1622,6 @@ onBeforeUnmount(() => {
         ><span>恢复后保持暂停，由你决定何时继续。</span>
       </div></Transition
     >
+    </Teleport>
   </div>
 </template>

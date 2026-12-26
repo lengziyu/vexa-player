@@ -31,8 +31,11 @@ beforeEach(() => {
     const filtered = records.filter(
       (m) =>
         (!input.search || m.name === input.search) &&
+        (!input.ids || input.ids.includes(m.id)) &&
+        (!input.status || input.status === "all" || input.status === m.status) &&
         (!input.favorites || m.favorite),
     );
+    if (input.direction === "desc") filtered.reverse();
     return {
       total: filtered.length,
       items: filtered
@@ -65,7 +68,7 @@ describe("paged library state", () => {
     expect(l.cachedCount).toBeLessThanOrEqual(700);
     expect(l.itemAt(0)?.name).toBe("0.mp4");
   });
-  it("selects across page boundaries and all filtered records", async () => {
+  it("selects across page boundaries up to the wall limit in either direction", async () => {
     const l = useLibrary();
     await l.load();
     await l.selectRange(98, 102);
@@ -75,8 +78,87 @@ describe("paged library state", () => {
     l.filters.onlyFavorites = true;
     await l.load();
     await l.selectRange(0, l.total - 1);
-    expect(l.selection.size).toBe(1500);
+    expect(l.selection.size).toBe(32);
     expect([...l.selection.values()].every((m) => m.favorite)).toBe(true);
+    l.selection.clear();
+    await l.selectRange(102, 0);
+    expect(l.selectedItems).toEqual(records.filter((m) => m.favorite).slice(71, 103).reverse());
+  });
+  it("fills in current sort order with one bounded read and preserves manual picks", async () => {
+    const l = useLibrary();
+    l.direction = "desc";
+    await l.load();
+    l.select(records[100]!);
+    query.mockClear();
+    await l.selectBatch();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      limit: 32, status: "ready", direction: "desc",
+    }));
+    expect(l.selectedItems).toEqual([records[100], ...records.slice(-31).reverse()]);
+    expect(l.select(records[150]!)).toContain("最多选择 32");
+    expect(l.selection.size).toBe(32);
+    l.select(records[100]!);
+    l.select(records[150]!);
+    expect(l.selectedOrder.get(records[150]!.id)).toBe(32);
+    l.promote(records[150]!.id);
+    expect(l.selectedOrder.get(records[150]!.id)).toBe(1);
+    expect(l.selectedOrder.get(records.at(-1)!.id)).toBe(2);
+    expect(l.selection.size).toBe(32);
+  });
+  it("tracks filtered-out selections independently from visible pages, and skips unavailable files", async () => {
+    const l = useLibrary();
+    await l.load();
+    l.select(records[2390]!);
+    l.select(records[1]!);
+    l.filters.onlyFavorites = true;
+    await l.load();
+    expect(l.hiddenCount).toBe(1);
+    await l.selectBatch();
+    expect(l.hiddenCount).toBe(0);
+    expect(l.selectedItems[0]).toEqual(records[2390]);
+    expect(l.selectedItems.every((m) => m.favorite)).toBe(true);
+    l.filters.status = "missing";
+    await l.load();
+    expect(l.hiddenCount).toBe(32);
+    expect(await l.selectBatch()).toContain("已保留原选择");
+    expect(l.selection.size).toBe(32);
+    l.selection.clear();
+    for (const status of ["error", "pending", "missing"] as const)
+      expect(l.select({ ...records[0]!, status })).toBeTruthy();
+    expect(l.selection.size).toBe(0);
+  });
+  it("replaces a selection with a preset without changing the random playback scope", async () => {
+    const l = useLibrary();
+    l.randomScope = "all";
+    l.filters.onlyFavorites = true;
+    await l.load();
+    await l.selectBatch("first", 9);
+    expect(l.selectedItems).toEqual(records.filter((m) => m.favorite).slice(0, 9));
+    const draw = [records[200], records[222]];
+    window.vexa!.sampleMedia = vi.fn().mockResolvedValue(draw);
+    expect(await l.selectBatch("random", 4)).toContain("只有 2 个");
+    expect(window.vexa!.sampleMedia).toHaveBeenCalledWith({
+      query: expect.objectContaining({ favorites: true, status: "ready" }),
+      count: 4, exclude: [], recent: [],
+    });
+    expect(l.selectedItems).toEqual(draw);
+    expect(l.randomScope).toBe("all");
+    expect(() => l.selectBatch("first", 33)).toThrow();
+  });
+  it("keeps manual selections when a slow batch returns after a filter change", async () => {
+    const l = useLibrary();
+    await l.load();
+    l.select(records[40]!);
+    let release!: (page: { total: number; items: MediaItem[] }) => void;
+    query.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    const batch = l.selectBatch();
+    l.search = "10.mp4";
+    await l.load();
+    release({ total: 3000, items: records.slice(0, 32) });
+    expect(await batch).toContain("列表已变化");
+    expect(l.selectedItems).toEqual([records[40]]);
+    expect(l.selecting).toBe(false);
   });
   it("ignores obsolete page responses after the query changes", async () => {
     const l = useLibrary();
@@ -92,7 +174,7 @@ describe("paged library state", () => {
     expect(l.total).toBe(1);
     expect(l.itemAt(0)?.name).toBe("10.mp4");
   });
-  it("uses the same combined filters for random candidates and preserves scroll during refresh", async () => {
+  it("samples only the requested count with current or all-library filters and preserves scroll", async () => {
     const l = useLibrary();
     await l.load();
     await l.loadRange(500, 530);
@@ -105,9 +187,14 @@ describe("paged library state", () => {
     l.filters.duration = "medium";
     l.filters.status = "ready";
     l.filters.onlyFavorites = true;
-    await l.candidates();
-    expect(query).toHaveBeenLastCalledWith(
-      expect.objectContaining({
+    const sample = vi.fn().mockResolvedValue([records[2001]]);
+    window.vexa!.sampleMedia = sample;
+    query.mockClear();
+    const exclude = [records[1]!.id], recent = [records[2]!.id];
+    expect(await l.sampleMedia(1, exclude, recent)).toEqual([records[2001]]);
+    expect(sample).toHaveBeenCalledWith({
+      count: 1, exclude, recent,
+      query: expect.objectContaining({
         resolution: "fhd",
         orientation: "portrait",
         minDuration: 600.001,
@@ -115,7 +202,23 @@ describe("paged library state", () => {
         status: "ready",
         favorites: true,
       }),
-    );
+    });
+    l.randomScope = "all";
+    await l.sampleMedia(2, [], []);
+    expect(sample).toHaveBeenLastCalledWith({
+      count: 2, query: {}, exclude: [], recent: [],
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it("discards a draw when the user changes scope or filters while it is pending", async () => {
+    const l = useLibrary();
+    window.vexa!.sampleMedia = vi.fn().mockResolvedValue([records[0]]);
+    const first = l.sampleMedia(1, [], []);
+    l.search = "10.mp4";
+    expect(await first).toBeNull();
+    const second = l.sampleMedia(1, [], []);
+    l.randomScope = "all";
+    expect(await second).toBeNull();
   });
   it("refreshes during a stream of scan progress instead of waiting for it to stop", async () => {
     vi.useFakeTimers();

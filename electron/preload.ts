@@ -49,6 +49,7 @@ const api: DesktopApi = {
   scan: (request) => ipcRenderer.invoke("library:scan", request),
   cancelScan: () => ipcRenderer.invoke("library:cancel"),
   queryLibrary: (query) => ipcRenderer.invoke("library:query", query),
+  sampleMedia: (request) => ipcRenderer.invoke("library:sample", request),
   roots: () => ipcRenderer.invoke("library:roots"),
   refresh: () => ipcRenderer.invoke("library:refresh"),
   favorite: (id, value) => ipcRenderer.invoke("library:favorite", id, value),

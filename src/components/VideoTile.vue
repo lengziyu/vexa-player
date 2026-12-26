@@ -77,6 +77,14 @@ function commitSeek(): void {
   wall.seek(props.tile.id, (value * props.tile.duration) / 100);
   seekDraft.value = null;
 }
+function toggleZoom(): void {
+  if (wall.zoomed === props.tile.id) {
+    wall.zoomed = null;
+  } else {
+    wall.focus(props.tile.id);
+    wall.zoomed = props.tile.id;
+  }
+}
 function release(event?: Event): void {
   if (event?.type === "pointerup") commitSeek();
   interacting.value = false;
@@ -90,6 +98,10 @@ function replay(): void {
 }
 function onPlayback(): void {
   if (!wall.privacy && !props.tile.paused) props.tile.status = "playing";
+}
+function onReady(): void {
+  if (props.tile.paused && props.tile.status === "loading")
+    props.tile.status = "paused";
 }
 onMounted(() => {
   window.addEventListener("pointerup", release);
@@ -149,12 +161,16 @@ onBeforeUnmount(() => {
       focused: wall.focused === tile.id,
       zoomed: wall.zoomed === tile.id,
       paused: tile.paused,
+      seeking: seekDraft !== null,
     }"
+    :inert="!!wall.zoomed && wall.zoomed !== tile.id"
     tabindex="0"
     :aria-label="tile.media.name"
+    aria-keyshortcuts="Enter"
     :draggable="!interacting"
     @click="wall.focus(tile.id)"
-    @dblclick.self="wall.zoomed = wall.zoomed === tile.id ? null : tile.id"
+    @dblclick.self="toggleZoom"
+    @keydown.enter.self.prevent="!$event.repeat && toggleZoom()"
     @mouseenter="wall.hovered = tile.id"
     @mouseleave="wall.hovered = null"
     @dragstart="
@@ -179,6 +195,8 @@ onBeforeUnmount(() => {
       preload="auto"
       :muted="true"
       @loadedmetadata="metadata"
+      @loadeddata="onReady"
+      @canplay="onReady"
       @error="failed"
       @playing="onPlayback"
       @seeking="
@@ -196,10 +214,7 @@ onBeforeUnmount(() => {
       "
       @ended="wall.ended(tile.id)"
     />
-    <div
-      class="tile-shade"
-      @dblclick="wall.zoomed = wall.zoomed === tile.id ? null : tile.id"
-    ></div>
+    <div class="tile-shade" @dblclick="toggleZoom"></div>
     <div class="tile-top">
       <span class="tile-index">{{ String(index + 1).padStart(2, "0") }}</span
       ><span v-if="isMain" class="tile-badge"
@@ -212,7 +227,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="tile-actions">
       <button
-        class="tile-action"
+        class="tile-action tile-replace"
         title="从视频库选择替换，其他画面继续播放"
         aria-label="选择视频替换此画面"
         @click.stop="emit('replace', tile.id)"
@@ -220,14 +235,14 @@ onBeforeUnmount(() => {
         <Icon name="folder" :size="14" />
       </button>
       <button
-        class="tile-action"
+        class="tile-action tile-promote"
         title="设为主画面"
         aria-label="设为主画面"
         @click.stop="wall.main(tile.id).catch((error) => emit('error', error))"
       >
         <Icon name="focus" :size="14" /></button
       ><button
-        class="tile-action"
+        class="tile-action tile-lock"
         :class="{ locked: tile.locked }"
         :title="tile.locked ? '解锁画面' : '锁定画面'"
         :aria-label="tile.locked ? '解锁画面' : '锁定画面'"
@@ -235,7 +250,7 @@ onBeforeUnmount(() => {
       >
         <Icon :name="tile.locked ? 'lock' : 'unlock'" :size="14" /></button
       ><button
-        class="tile-action"
+        class="tile-action tile-shuffle"
         title="随机换片 R"
         aria-label="随机替换此画面"
         :disabled="tile.locked"
@@ -243,14 +258,22 @@ onBeforeUnmount(() => {
       >
         <Icon name="shuffle" :size="14" /></button
       ><button
-        class="tile-action"
+        class="tile-action tile-info"
         title="画面信息"
         aria-label="画面信息"
         @click.stop="emit('info', tile.id)"
       >
         <Icon name="info" :size="14" /></button
       ><button
-        class="tile-action"
+        class="tile-action tile-zoom"
+        :aria-label="wall.zoomed === tile.id ? '还原画面' : '放大画面'"
+        :title="wall.zoomed === tile.id ? '还原画面 · Esc' : '放大画面，使用完整控制'"
+        @click.stop="toggleZoom"
+      >
+        <Icon :name="wall.zoomed === tile.id ? 'grid' : 'expand'" :size="14" />
+      </button>
+      <button
+        class="tile-action tile-close"
         title="移出播放墙，不删除原文件；可撤销"
         aria-label="关闭画面"
         @click.stop="wall.remove(tile.id, true)"
@@ -263,7 +286,7 @@ onBeforeUnmount(() => {
       <p>{{ tile.error }}</p>
       <div>
         <button @click="replay">重新尝试</button
-        ><button @click="emit('shuffle', tile.id)">换个视频</button>
+        ><button :disabled="tile.locked" @click="emit('shuffle', tile.id)">换个视频</button>
       </div>
     </div>
     <div v-else-if="!loaded || tile.status === 'loading'" class="tile-loading">

@@ -31,16 +31,22 @@
 - `src/shared/contracts.ts`：媒体、设置、任务和窄接口 `DesktopApi`。
 - `electron/library.ts` / `library-worker.ts`：扫描、探测、缓存和 SQLite。
 - `electron/main.ts` / `preload.ts`：系统边界与 IPC。
-- `src/core/layout.ts`：纯函数，支持任意 1～16 路、横竖屏、主次/智能/网格和无空槽分区。
-- `src/core/random.ts`：同时去重、冷却回退和安全随机起播区间。
-- `src/shared/library-query.ts`：主进程与 Worker 共用筛选白名单，属性组合使用参数化 SQL，分辨率按短边计算。
-- `src/core/virtual-grid.ts` / `components/VirtualMediaGrid.vue`：计算可视范围加预留行，按需请求每页 100 条，库页缓存最多 7 页；选择集与随机池属于单独的会话状态，不受页缓存上限约束。
+- `src/core/layout.ts` 支持 1～32 路、横竖屏、主次/智能/网格和无空槽分区。
+- `src/core/random.ts` 根据片长计算随机起播区间，至少保留 10 秒播放时间。
+- `src/shared/library-query.ts` 在主进程与 Worker 校验筛选条件、抽样数量和媒体 ID。分页和抽样共用参数化 SQL 条件。默认按名称升序翻页使用 `(name COLLATE NOCASE, id)` 索引，以媒体 ID 确定同名条目的顺序。
+- `src/core/virtual-grid.ts` 和 `components/VirtualMediaGrid.vue` 计算可视范围与预留行，按需请求每页 100 条，库页缓存最多 7 页。选择集独立于页缓存。
 - `src/core/playback-quality.ts`：实际解码帧计数差值、预热与暂停排除、持续掉帧判定；不伪造 GPU/CPU 指标。
 - `src/player/engine.ts`：播放器控制适配层，Vue 不直接管理底层实例命令。
 - `src/stores/`：视频库分页、设置、播放墙与会话内随机状态。
 - 暂停状态分别记录用户意图和资源/放大限制，解除限制只恢复用户原本想播放的画面；隐私操作写入全体暂停意图。播放 Promise 按实例和媒体 ID 检查过期响应。
 - `src/composables/useIdleControls.ts`：全屏播放 2.8 秒无操作后隐藏控件；鼠标、键盘、面板展开和拖动状态共同决定是否保持可见，退出全屏/暂停与卸载时清理定时器。
-- `src/components/WallControls.vue`：播放墙底部按钮的局部浮层，在按钮下方显示统一百分比进度、总音量和倍速；拖动进度按动画帧合并请求，保留暂停状态；全屏展开时只移动右侧按钮组，不压缩视频区域。
+- `src/components/WallControls.vue` 在播放墙底部提供统一百分比进度、总音量和倍速。拖动进度时预览位置，松开后一次跳转并保留暂停状态。全屏展开时只移动右侧按钮组，保留视频区域大小。
+
+## 随机换片
+
+手选建墙、追加、指定替换和减少画面数不请求随机候选。需要随机视频时，`library:sample` 将当前筛选、所需数量、排除名单和最近 20 条记录发给 Worker。SQLite 扫描符合条件的记录，排除失联、读取失败、已占用和本次会话内已知播放失败的媒体。先按近期是否选中过分组，再在组内随机排序。抽出行号后只读取目标视频的完整记录，每次最多 32 条。渲染进程无需缓存整个媒体库。
+
+播放墙将 32 毫秒内触发的自动换片合并为一次抽样。不同批次串行执行，后续请求会排除前一批已换入的视频。应用结果前再次检查锁定状态、当前占用和播放意图。用户指定替换或移出画面会取消该画面的待处理请求。切换随机来源、修改生效中的筛选、创建新墙或隐私隐藏会取消全部待处理请求。
 
 ## 验证与分发
 

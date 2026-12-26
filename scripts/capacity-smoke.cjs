@@ -14,7 +14,7 @@ const { tmpdir } = require("node:os");
 const { spawnSync } = require("node:child_process");
 const project = resolve(__dirname, "..");
 const screenshots =
-  process.env.VEXA_TEST_SCREENSHOTS || join(project, "docs/screenshots");
+  process.env.VEXA_TEST_SCREENSHOTS || join(project, "test-results", "capacity");
 const results = { checks: [], errors: [], performance: null };
 let root, app, page;
 function check(name, value) {
@@ -29,6 +29,27 @@ async function until(fn, timeout = 30000) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("Wall capacity state timed out");
+}
+const button = (name) => page.getByRole("button", { name, exact: true });
+const filename = (number) => `${String(number).padStart(2, "0")}-sample.mp4`;
+const card = (number) =>
+  page.getByRole("checkbox", { name: filename(number), exact: true });
+const selectedNames = () =>
+  page.locator(".selection-item .filename").allTextContents();
+async function selected(count) {
+  await page.waitForFunction(
+    (count) => document.querySelector(".selection-bar strong")?.textContent === String(count),
+    count,
+  );
+}
+async function openLibrary() {
+  await page.locator(".main-nav").getByRole("button", { name: /视频库/ }).click();
+  await card(1).waitFor();
+  await until(() => button("全选当前列表").isEnabled());
+}
+async function take(name) {
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: join(screenshots, name), animations: "disabled" });
 }
 async function count(value) {
   await page.locator(".subtle-button").click();
@@ -101,7 +122,7 @@ async function count(value) {
   for (let index = 0; index < 33; index++)
     await copyFile(
       fixture,
-      join(files, `${String(index + 1).padStart(2, "0")}-sample.mp4`),
+      join(files, filename(index + 1)),
     );
   app = await _electron.launch({
     executablePath: process.env.VEXA_TEST_EXECUTABLE || require("electron"),
@@ -133,27 +154,133 @@ async function count(value) {
       ).items.filter((item) => item.status === "ready").length === 33,
     60000,
   );
-  await page.locator(".library-card").first().waitFor();
-  await page.waitForFunction(() => document.querySelector(".virtual-media-grid")?.getAttribute("data-total") === "33");
-  await page.locator(".library-card").first().focus();
-  await page.keyboard.press("ControlOrMeta+a");
-  await until(
-    async () =>
-      (await page.locator(".selection-bar strong").textContent()) === "33",
-  );
-  await page.getByRole("button", { name: "创建播放墙", exact: true }).click();
-  await page
-    .getByText("最多同时播放 32 个，请减少选择", { exact: true })
-    .waitFor();
+  await button("关闭扫描状态").click();
+  await page.locator('.virtual-media-grid[data-total="33"]').waitFor();
+  await mkdir(screenshots, { recursive: true });
+  await button("快捷选片").click();
+  await button("顺序选择 9 个").waitFor();
+  await take("library-quick-pick.png");
+  await button("顺序选择 9 个").click();
+  await selected(9);
+  await button("查看已选").click();
+  const choices = page.getByRole("dialog", { name: "已选视频", exact: true });
+  await choices.waitFor();
+  await take("library-selected.png");
+  const ordered = Array.from({ length: 32 }, (_, i) => filename(i + 1));
+  assert.deepEqual(await selectedNames(), ordered.slice(0, 9));
+  check("ordered quick pick follows the current library order", true);
+  await button(`设为首位 ${filename(2)}`).click();
+  assert.deepEqual((await selectedNames()).slice(0, 3), [filename(2), filename(1), filename(3)]);
+  await button(`从已选移除 ${filename(1)}`).click();
+  await selected(8);
+  assert.deepEqual(await selectedNames(), ordered.slice(1, 9));
   check(
-    "33 selected videos are rejected without losing the selection",
-    (await page.locator(".video-tile").count()) === 0 &&
-      (await page.locator(".selection-bar strong").textContent()) === "33",
+    "promoting and removing choices also updates card order",
+    (await card(2).locator(".media-check").textContent()).trim() === "1" &&
+      (await card(1).getAttribute("aria-checked")) === "false",
   );
-  await page.locator(".library-card").first().click();
-  await page.getByRole("button", { name: "创建播放墙", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await choices.waitFor({ state: "hidden" });
+  check("Escape only closes the list and restores focus", await button("查看已选")
+    .evaluate((el) => document.activeElement === el));
+  await button("快捷选片").click();
+  await button("随机选择 4 个").click();
+  await selected(4);
+  await button("查看已选").click();
+  await choices.waitFor();
+  const sampled = await selectedNames();
+  const available = [...ordered, filename(33)];
+  check(
+    "random quick pick replaces the selection with four distinct library videos",
+    new Set(sampled).size === 4 && sampled.every((name) => available.includes(name)),
+  );
+  await page.locator(".library-pills > span").click();
+  await choices.waitFor({ state: "hidden" });
+  await button("取消选择").click();
+
+  await card(1).locator(".thumb").click();
+  await selected(1);
+  check("clicking the center of a thumbnail selects it without starting playback", (await page.locator(".video-tile").count()) === 0);
+  await button("创建播放墙").click();
+  const videos = page.locator(".video-tile video");
+  await until(() => videos.evaluateAll((nodes) =>
+    nodes.length === 1 && nodes[0].currentTime > 0 && !nodes[0].paused));
+  const original = await videos.elementHandle();
+  const before = await original.evaluate((video) => video.currentTime);
+  await openLibrary();
+  await card(1).locator(".on-wall").waitFor();
+  await card(2).press("Space");
+  await card(3).press("Space");
+  await button("追加到播放墙").click();
+  await until(() => videos.evaluateAll((nodes) =>
+    nodes.length === 3 && nodes.every((v) => v.currentTime > 0 && !v.paused)));
+  check(
+    "appending two videos keeps the original player mounted and advancing",
+    await original.evaluate((v, start) => v.isConnected && v.currentTime > start, before) &&
+      await videos.evaluateAll((nodes) => new Set(nodes.map((v) => v.currentSrc)).size === 3),
+  );
+  await openLibrary();
+  await button("快捷选片").click();
+  await button("按空位随机选片").click();
+  await selected(29);
+  await button("查看已选").click();
+  await choices.waitFor();
+  const additions = await selectedNames();
+  check(
+    "picking for remaining slots excludes every existing player without interrupting playback",
+    new Set(additions).size === 29 &&
+      additions.every((name) => !ordered.slice(0, 3).includes(name)) &&
+      await button("追加到播放墙").isEnabled() &&
+      await original.evaluate((v) => v.isConnected && !v.paused),
+  );
+  await page.keyboard.press("Escape");
+  await choices.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await page.locator(".selection-bar").waitFor({ state: "hidden" });
+  await button("全选当前列表").click();
+  await selected(32);
+  await button("查看已选").click();
+  await choices.waitFor();
+  assert.deepEqual(await selectedNames(), ordered);
+  check(
+    "select all picks the first 32 of 33 and never partially appends an oversized batch",
+    await button("追加到播放墙").isDisabled() &&
+      (await button("追加到播放墙").textContent()).includes("29") &&
+      (await videos.count()) === 3,
+  );
+  await page.keyboard.press("Escape");
+  await choices.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await card(33).press("Space");
+  await page.getByText(/最多选择 32 个视频/).waitFor();
+  check(
+    "attempting to manually select item 33 leaves all 32 original choices intact",
+    (await card(33).getAttribute("aria-checked")) === "false" &&
+      (await page.locator(".selection-bar strong").textContent()) === "32",
+  );
+  await card(32).press("Space");
+  await selected(31);
+  await card(33).press("Space");
+  await selected(32);
+  check(
+    "deselecting a video frees its slot for a different video",
+    (await card(32).getAttribute("aria-checked")) === "false" &&
+      (await card(33).locator(".media-check").textContent()).trim() === "32",
+  );
+  await button("取消选择").click();
+  await card(33).press("ControlOrMeta+a");
+  await selected(32);
+  check(
+    "keyboard select all uses the same cap and original order from the last row",
+    (await card(33).getAttribute("aria-checked")) === "false" &&
+      (await card(32).getAttribute("aria-checked")) === "true",
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await button("创建播放墙").click();
   await until(async () => (await page.locator(".video-tile").count()) === 32);
-  check("32 selected files create 32 independent players", true);
+  assert.deepEqual(await page.locator(".video-tile").evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("aria-label"))), ordered);
+  check("the 32 selected files create independent players in selection order", true);
   const notice = page.locator(".performance-notice");
   await notice.waitFor();
   check(
@@ -228,7 +355,6 @@ async function count(value) {
         item.frames > baseline[index],
     ),
   );
-  await mkdir(screenshots, { recursive: true });
   await page.screenshot({
     path: join(screenshots, "wall-32.png"),
     fullPage: true,
