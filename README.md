@@ -1,20 +1,20 @@
 # Vexa Player
 
-一个本地多视频播放器，本地导入与播放完全离线可用。当前版本为 **0.3.2 开发版**：从本地文件/文件夹导入，建立 SQLite 视频库，创建最多 32 个画面的播放墙；另提供用户主动使用的 X 链接下载功能。
+Vexa Player 是一款本地多视频播放器。导入文件或文件夹后，可以离线管理视频库，创建最多 32 个画面的播放墙。需要下载 X 视频时，可单独使用链接下载功能。
 
 ## 下载安装
 
-**Mac v0.3.2 已于 2026-11-05 发布**，新增播放中移出按钮、视频库拖拽框选和本地播放墙历史，并修复历史恢复后的加载提示及小画面播放按钮遮挡。源码基于 [7243982](https://github.com/lengziyu/vexa-player/commit/72439821f4452a4f2952d3c0219686ebeb0c81f5)。
+**Windows v0.3.3** 支持全选最多 32 个视频、按顺序或随机选片、调整首位和批量追加。还包含 v0.3.2 的拖拽框选、播放墙历史和移出撤销。Mac 安装包目前为 [v0.3.2](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2)。
 
 | 系统 / 芯片 | 安装包 / 版本 | 说明 |
 | --- | --- | --- |
-| Windows 64 位（x64） | [下载 Windows v0.3.1](https://github.com/lengziyu/vexa-player/releases/download/v0.3.1/Vexa-Player-0.3.1-Windows-x64.exe) | 本轮未重新打包；下载后运行安装 |
+| Windows 64 位（x64） | [下载 Windows v0.3.3](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Vexa-Player-0.3.3-Windows-x64.exe) | 下载后运行安装 · [发布说明](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3) · [SHA-256 校验](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS.txt) |
 | macOS · Apple M 系列（Apple Silicon / arm64） | [下载 Mac M 芯片 v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-arm64.dmg) | macOS 13.0+，约 128.18 MiB；打开 DMG 后拖入 Applications |
 | macOS · Intel（x64） | [下载 Mac Intel v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-x64.dmg) | macOS 13.0+，约 155.38 MiB；通过 Rosetta 测试，未做 Intel 真机验收 |
 
 **Mac 怎么选？** 打开苹果菜单 →「关于本机」，显示「芯片：Apple M…」就选 M 芯片版；显示 Intel 处理器就选 Intel 版。M 系列的不同代际使用同一个 arm64 包，无需分别下载；Intel Mac 不能运行 arm64 包。
 
-[发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2) · [SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/SHA256SUMS.txt)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。两种架构均直接验证了从最终 DMG 复制出的应用；结果见 [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-arm64-SELF_TEST.txt)、[Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-x64-SELF_TEST.txt)及[完整自测报告](docs/SELF_TEST.md)。
+[macOS 发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2) · [macOS SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/SHA256SUMS.txt)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。两种架构均直接验证了从最终 DMG 复制出的应用；结果见 [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-arm64-SELF_TEST.txt)、[Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-x64-SELF_TEST.txt)及[完整自测报告](docs/SELF_TEST.md)。
 
 当前 Windows 安装包约 **127 MiB**，比 v0.2.0 缩小约 **20.4%**，安装后占用减少约 90 MiB，保留离线导入、封面生成和播放能力。体积对比与检查记录见[自测报告](docs/SELF_TEST.md)。
 
@@ -162,7 +162,7 @@ node node_modules/ffmpeg-static/install.js
 
 播放墙底部“双击放大”旁的调节按钮打开小面板：进度按各视频时长的相同百分比跳转，总音量保留单画面的音量和静音选择，统一倍速作用于现有画面并用于之后新加入的画面。单独调整倍速后会显示“不同倍速”。调整进度或倍速不会自动播放已暂停的画面；音量从零调高会解除全局静音。
 
-独立和统一进度条在拖动时预览位置，松开后执行一次跳转。源码版调节总音量时每次变化只同步一次。在“仅选中”模式下切换发声画面，只更新前后两个播放器。16 路起减少控件背景模糊，格子调整大小和位置时直接就位，避免切换全屏时画面短暂重叠。这些更新需要重新构建才能使用。
+独立和统一进度条在拖动时预览位置，松开后执行一次跳转。v0.3.3 调节总音量时每次变化只同步一次。在“仅选中”模式下切换发声画面，只更新前后两个播放器。16 路起减少控件背景模糊，格子调整大小和位置时直接就位，避免切换全屏时画面短暂重叠。
 
 独立与统一倍速均支持 0.5×、0.75×、1×、1.25×、1.5×、2×、3×、5×。数量菜单增加 20、24、28、32 路；从 16 路开始显示轻量资源提示，可主动开启“省资源”，不会弹出确认框或自动暂停。全屏静止时提示随控件隐藏，实际持续掉帧时优先显示测得的掉帧提示。
 
@@ -172,7 +172,7 @@ node node_modules/ffmpeg-static/install.js
 
 ## 自动换片与稳定布局
 
-源码版的手选建墙、追加视频和减少画面数都无需读取整个候选库。随机换片和增加画面数时，后台按需抽取视频，每次最多返回 32 条记录。选择“当前筛选”会沿用视频库的搜索、文件夹和筛选条件。切到“全部视频库”后，下一次手动或自动换片就会使用新范围，已有画面保持不变。
+v0.3.3 的手选建墙、追加视频和减少画面数都无需读取整个候选库。随机换片和增加画面数时，后台按需抽取视频，每次最多返回 32 条记录。选择“当前筛选”会沿用视频库的搜索、文件夹和筛选条件。切到“全部视频库”后，下一次手动或自动换片就会使用新范围，已有画面保持不变。
 
 随机换片会排除墙上已有的视频、失联文件和已知播放失败的文件，优先避开最近 20 次选中的视频。可用视频不足时先放宽近期限制，仍不足就保留未换到的画面。全部画面锁定时，随机换片按钮会停用。
 
