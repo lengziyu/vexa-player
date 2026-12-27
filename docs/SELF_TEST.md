@@ -1,10 +1,39 @@
 # Vexa Player 发布自测报告
 
+## macOS v0.3.3
+
+[发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3) · [构建源码 212cb44](https://github.com/lengziyu/vexa-player/commit/212cb44ba019e53a43097359a37b287ca316e28d) · [macOS 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS-macOS.txt) · [M 芯片完整记录](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/macOS-arm64-test-summary.json) · [Intel 完整记录](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/macOS-x64-test-summary.json)
+
+两版均从最终 DMG 复制出应用，在配备 24 GiB 内存的 Apple M4 上测试，系统为 macOS 26.5.1。M 芯片版原生运行，Intel 版使用独立的 x64 依赖构建并通过 Rosetta 运行，未在 Intel 真机验证。两版类型检查和生产构建均通过，M 芯片环境另通过 143 项单元及集成测试。
+
+| 检查范围 | M 芯片版 | Intel 版 |
+| --- | ---: | ---: |
+| 安装包完整性、签名、架构、版本和资源 | 20 | 20 |
+| 桌面与全屏操作 | 89 | 89 |
+| 拖拽框选、移出撤销和播放墙历史 | 21 | 21 |
+| 快捷选片、批量追加和 32 路播放 | 22 | 22 |
+| 24 路进度、音量、暂停与放大 | 16 | 16 |
+| 窗口关闭、驻留和恢复等 | 16 | 16 |
+| 合计通过 | 184 | 184 |
+
+测试覆盖顺序和随机选片、按剩余空位补选、设为首位、32 个视频的选择上限，以及追加时保留原播放器。统一进度条拖动期间不跳转，松手后 24 个播放器各跳转一次。小画面需先放大再操作单片循环，测试按此流程验证历史保存。全屏闲置隐藏检查在视频播放时执行。
+
+Intel 版复测时，原来的 25 秒样片在全屏换片前已经播完。复测改用同一素材拼接的 120 秒样片，按片长比例核对跳转位置，并延长批量导入等待时间。桌面、容量和进度测试由原生工具驱动，均确认实际应用是通过 Rosetta 运行的 x64 版本。
+
+32 路低复杂度 1080p 视频在 4 秒采样内均有画面推进，无解码错误。采样结束时的累计掉帧数与总帧数分别为 M 芯片版 87 / 4,342、Intel 版 150 / 8,151。计数包含启动和跳转，不代表稳定播放时的掉帧率，也不宜用来比较两种架构的性能。
+
+| 安装包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| arm64 | 134,385,211 | `8f0218451c0a51ec8effcfdbe61152beedfbcd0c378adff4f5e39b01d8461332` |
+| x64 | 162,910,506 | `56c840e885b19a23d4cf90459f18c4ec74d693627538233ab022107e88bd4455` |
+
+两个安装包要求 macOS 13.0 或更高版本，使用 ad-hoc 签名，未经 Apple 公证。本轮未测登录、系统加密存储、真实 X 下载及长时间高负载播放。
+
 ## Windows x64 v0.3.3
 
 [发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3) · [构建源码 212cb44](https://github.com/lengziyu/vexa-player/commit/212cb44ba019e53a43097359a37b287ca316e28d) · [完整检查清单](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Windows-x64-test-summary.json) · [SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS.txt)
 
-Windows x64 安装包共 133,459,940 字节（127.28 MiB），未做 Authenticode 签名。公开下载链接返回成功，附件大小和 GitHub 提供的 SHA-256 与本地文件一致。本次只更新 Windows，Mac 保留 v0.3.2。
+Windows x64 安装包共 133,459,940 字节（127.28 MiB），未做 Authenticode 签名。公开下载链接返回成功，附件大小和 GitHub 提供的 SHA-256 与本地文件一致。
 
 | 检查范围 | 通过项数 |
 | --- | ---: |

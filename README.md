@@ -4,17 +4,19 @@ Vexa Player 是一款本地多视频播放器。导入文件或文件夹后，�
 
 ## 下载安装
 
-**Windows v0.3.3** 支持全选最多 32 个视频、按顺序或随机选片、调整首位和批量追加。还包含 v0.3.2 的拖拽框选、播放墙历史和移出撤销。Mac 安装包目前为 [v0.3.2](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2)。
+**Windows 和 macOS 均已更新至 [v0.3.3](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3)**。全选最多选取 32 个视频，也可以按顺序或随机选片，调整首位后批量追加到播放墙。小画面支持一键放大，原有的拖拽框选、播放墙历史和移出撤销仍可使用。
 
 | 系统 / 芯片 | 安装包 / 版本 | 说明 |
 | --- | --- | --- |
 | Windows 64 位（x64） | [下载 Windows v0.3.3](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Vexa-Player-0.3.3-Windows-x64.exe) | 下载后运行安装 · [发布说明](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.3) · [SHA-256 校验](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS.txt) |
-| macOS · Apple M 系列（Apple Silicon / arm64） | [下载 Mac M 芯片 v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-arm64.dmg) | macOS 13.0+，约 128.18 MiB；打开 DMG 后拖入 Applications |
-| macOS · Intel（x64） | [下载 Mac Intel v0.3.2](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/Vexa-Player-0.3.2-macOS-x64.dmg) | macOS 13.0+，约 155.38 MiB；通过 Rosetta 测试，未做 Intel 真机验收 |
+| macOS · Apple M 系列（Apple Silicon / arm64） | [下载 Mac M 芯片 v0.3.3](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Vexa-Player-0.3.3-macOS-arm64.dmg) | macOS 13.0+，约 128.16 MiB，原生运行 |
+| macOS · Intel（x64） | [下载 Mac Intel v0.3.3](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/Vexa-Player-0.3.3-macOS-x64.dmg) | macOS 13.0+，约 155.36 MiB，已通过 Rosetta 测试，未做 Intel 真机验收 |
 
 **Mac 怎么选？** 打开苹果菜单 →「关于本机」，显示「芯片：Apple M…」就选 M 芯片版；显示 Intel 处理器就选 Intel 版。M 系列的不同代际使用同一个 arm64 包，无需分别下载；Intel Mac 不能运行 arm64 包。
 
-[macOS 发布页](https://github.com/lengziyu/vexa-player/releases/tag/v0.3.2) · [macOS SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/SHA256SUMS.txt)。当前 macOS 包使用 ad-hoc 签名，未经过 Apple 公证，首次打开互联网下载可能需要 macOS 安全批准。两种架构均直接验证了从最终 DMG 复制出的应用；结果见 [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-arm64-SELF_TEST.txt)、[Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.2/macOS-x64-SELF_TEST.txt)及[完整自测报告](docs/SELF_TEST.md)。
+打开 DMG，将 Vexa Player 拖入「应用程序」。两个 Mac 包均使用 ad-hoc 签名，未经 Apple 公证，首次打开可能需要 macOS 安全批准。
+
+[macOS SHA-256 校验文件](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/SHA256SUMS-macOS.txt) · [M 芯片版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/macOS-arm64-SELF_TEST.txt) · [Intel 版自测](https://github.com/lengziyu/vexa-player/releases/download/v0.3.3/macOS-x64-SELF_TEST.txt) · [完整自测报告](docs/SELF_TEST.md)
 
 Windows v0.3.3 安装包为 **127.28 MiB**，比 v0.2.0 缩小约 **20.3%**，解包后占用减少约 90 MiB，保留离线导入、封面生成和播放能力。安装包未做 Authenticode 签名。检查记录见[自测报告](docs/SELF_TEST.md)。
 

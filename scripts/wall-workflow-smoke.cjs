@@ -105,8 +105,14 @@ async function main() {
   await button('撤销移出画面').click(); await tiles(3);
   await button('网格').click();
   await button('全部暂停').click();
-  await page.locator('.video-tile').first().hover();
-  await page.locator('.video-tile').first().getByRole('button', { name: '单片循环', exact: true }).click();
+  const firstTile = page.locator('.video-tile').first();
+  await firstTile.hover();
+  // Compact tiles expose the loop control only after expanding.
+  const expand = firstTile.getByRole('button', { name: '放大画面', exact: true });
+  const compact = await expand.isVisible();
+  if (compact) await expand.click();
+  await firstTile.getByRole('button', { name: '单片循环', exact: true }).click();
+  if (compact) await firstTile.getByRole('button', { name: '还原画面', exact: true }).click();
   await button('统一播放设置').click();
   await button('全部 2 倍速').click();
   const slider = await page.getByRole('slider', { name: '统一进度', exact: true }).boundingBox();

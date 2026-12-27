@@ -160,7 +160,13 @@ async function exercisePlaybackControls() {
     );
     await page.mouse.up();
   }
+  // The short clips can finish while the speed menu is being tested.
+  // Seeking back alone leaves ended players paused, which pins the controls.
+  if (await page.locator(".video-tile video").evaluateAll(v => v.every(x => x.ended)))
+    await tile.press("Space");
   await resetProgress();
+  await until(() => page.locator(".video-tile video").evaluateAll(v =>
+    v.some(x => !x.paused && x.currentTime > 0 && !x.ended)));
   await tile.locator(".tile-shade").hover({ position: { x: 25, y: 50 } });
   check(
     "fullscreen timeline has a larger hover track and drag target",
@@ -214,7 +220,7 @@ async function exercisePlaybackControls() {
     async () =>
       await tile
         .locator("video")
-        .evaluate((v) => v.currentTime > 5 && v.currentTime < 11),
+        .evaluate((v) => Math.abs(v.currentTime - v.duration * 0.3) < 3),
   );
   check(
     "thick timeline remains draggable without rearranging the tile",
@@ -279,7 +285,7 @@ async function exercisePlaybackControls() {
       await page
         .locator(".video-tile video")
         .evaluateAll((v) =>
-          v.every((x) => x.currentTime > 8 && x.currentTime < 12),
+          v.every((x) => Math.abs(x.currentTime - x.duration * 0.4) < 2),
         ),
   );
   check("unified progress seeks every video", true);
@@ -365,8 +371,7 @@ async function exercisePlaybackControls() {
           (x) =>
             x.paused &&
             x.playbackRate === 1.25 &&
-            x.currentTime > 3 &&
-            x.currentTime < 7,
+            Math.abs(x.currentTime - x.duration * 0.2) < 2,
         ),
       ),
   );
@@ -470,7 +475,8 @@ async function exerciseWallEditing(fixtures) {
   await page.getByRole("button", { name: "播放中添加视频", exact: true }).click();
   await drawer.waitFor();
   await page.locator(".video-tile").last().locator(".tile-progress").evaluate(el => {
-    el.value = "28";
+    // Set the percentage slider to seven seconds for the undo check below.
+    el.value = String(7 * 100 / el.closest(".video-tile").querySelector("video").duration);
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
